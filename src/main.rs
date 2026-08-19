@@ -1,18 +1,29 @@
 use clap::Parser;
 use regex::Regex;
-use std::env::args;
 use std::fs;
 use std::fs::File;
 use std::io;
 use std::io::Read;
 use std::path::Path;
 
+macro_rules! once {
+    ($flag:expr, $body:block) => {
+        if $flag {
+            $body
+            $flag = false;
+        }
+    };
+}
+
+const RED_BOLD: &str = "\x1b[1;31m";
+const RESET: &str = "\x1b[0m";
+
 #[derive(Parser, Debug)]
 #[command(version, about = "A grep like tool")]
 struct Args {
     // Highlighting Color
     #[arg(short, long)]
-    color: String,
+    color: Option<String>,
 
     // The pattern to match
     pattern: String,
@@ -22,11 +33,26 @@ fn read_match_file(path: &Path, pattern: &Regex) -> io::Result<()> {
     let contents = fs::read_to_string(path)?;
 
     for (line_number, line) in contents.lines().enumerate() {
-        if pattern.is_match(line) {
-            println!("{}:{}:{}", path.display(), line_number + 1, line);
+        let mut matches = pattern.find_iter(line).peekable();
+        if matches.peek().is_none() {
+            continue;
         }
-    }
 
+        let mut last = 0;
+        let mut prefix_show = true;
+
+        for m in matches {
+            //print! print!
+            once!(prefix_show, {
+                print!("{}:", line_number);
+            });
+            print!("{}", &line[last..m.start()]);
+            print!("{}{}{}", RED_BOLD, m.as_str(), RESET);
+            last = m.end();
+        }
+
+        println!("{}", &line[last..]);
+    }
     Ok(())
 }
 
