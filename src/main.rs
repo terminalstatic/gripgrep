@@ -9,7 +9,6 @@ use std::path::Path;
 use std::path::PathBuf;
 use std::process;
 use std::sync::Arc;
-use std::sync::OnceLock;
 use tokio::fs as async_fs;
 use tokio::sync::Mutex;
 use tokio::task::JoinSet;
@@ -107,8 +106,6 @@ struct Theme {
     text: String,
 }
 
-pub(crate) static PARSED_ARGS: OnceLock<Args> = OnceLock::new();
-
 fn theme_colors_for(name: &str) -> Option<&'static str> {
     THEMES
         .iter()
@@ -122,6 +119,29 @@ fn formatted_theme_list() -> String {
         .map(|(theme_name, _)| format!("  - {theme_name}"))
         .collect::<Vec<_>>()
         .join("\n")
+}
+
+fn theme_from_colors(colors: &str) -> Theme {
+    let default_color_parts: Vec<&str> = DEFAULT_COLORS.split(':').collect();
+    let mut color_parts: Vec<&str> = colors.split(':').collect();
+
+    for i in 0..5 {
+        if color_parts.get(i).is_none_or(|part| part.is_empty()) {
+            if i < color_parts.len() {
+                color_parts[i] = default_color_parts[i];
+            } else {
+                color_parts.push(default_color_parts[i]);
+            }
+        }
+    }
+
+    Theme {
+        path: color_parts[0].to_string(),
+        line: color_parts[1].to_string(),
+        pos: color_parts[2].to_string(),
+        matched: color_parts[3].to_string(),
+        text: color_parts[4].to_string(),
+    }
 }
 
 fn previous_char_boundary(text: &str, mut index: usize) -> usize {
@@ -377,9 +397,19 @@ async fn search_dir(
         let file_type = entry.file_type().await?;
         let entry_path = entry.path();
 
-        if file_type.is_file() && is_text(&entry_path)? {
-            //println!("File: {:?}", entry.file_name());
-            let output = read_match_file(&entry_path, &pattern, &theme, no_abbrev, no_color)?;
+        if file_type.is_file() {
+            let pattern = Arc::clone(&pattern);
+            let theme = Arc::clone(&theme);
+
+            let output = tokio::task::spawn_blocking(move || -> io::Result<String> {
+                if !is_text(&entry_path)? {
+                    return Ok(String::new());
+                }
+
+                read_match_file(&entry_path, &pattern, &theme, no_abbrev, no_color)
+            })
+            .await
+            .map_err(io::Error::other)??;
 
             if !output.is_empty() {
                 let _guard = stdout_lock.lock().await;
@@ -409,44 +439,163 @@ fn is_text(file_path: &Path) -> io::Result<bool> {
     Ok(!buf.contains(&0) && std::str::from_utf8(buf).is_ok())
 }
 
-fn terminal_supports_color() -> bool {
-    if !std::io::stdout().is_terminal() {
+fn terminal_supports_color_for_env(
+    stdout_is_terminal: bool,
+    no_color_env: bool,
+    term: Option<&str>,
+    colorterm: Option<&str>,
+) -> bool {
+    if !stdout_is_terminal || no_color_env {
         return false;
     }
 
-    if std::env::var_os("NO_COLOR").is_some() {
+    if term.is_some_and(|term| term == "dumb") {
         return false;
     }
 
-    if std::env::var("TERM").is_ok_and(|term| term == "dumb") {
-        return false;
-    }
-
-    let colorterm = std::env::var("COLORTERM")
-        .unwrap_or_default()
-        .to_lowercase();
+    let colorterm = colorterm.unwrap_or_default().to_lowercase();
     if colorterm == "truecolor" || colorterm == "24bit" {
         return true;
     }
 
-    let term = std::env::var("TERM").unwrap_or_default().to_lowercase();
+    let term = term.unwrap_or_default().to_lowercase();
     term.contains("256color")
+}
+
+fn terminal_supports_color() -> bool {
+    terminal_supports_color_for_env(
+        std::io::stdout().is_terminal(),
+        std::env::var_os("NO_COLOR").is_some(),
+        std::env::var("TERM").ok().as_deref(),
+        std::env::var("COLORTERM").ok().as_deref(),
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn theme_from_colors_uses_all_custom_parts() {
+        let theme = theme_from_colors("path:line:pos:matched:text");
+
+        assert_eq!(theme.path, "path");
+        assert_eq!(theme.line, "line");
+        assert_eq!(theme.pos, "pos");
+        assert_eq!(theme.matched, "matched");
+        assert_eq!(theme.text, "text");
+    }
+
+    #[test]
+    fn theme_from_colors_fills_missing_parts_from_matching_defaults() {
+        let theme = theme_from_colors("path:line:pos");
+        let default_parts: Vec<&str> = DEFAULT_COLORS.split(':').collect();
+
+        assert_eq!(theme.path, "path");
+        assert_eq!(theme.line, "line");
+        assert_eq!(theme.pos, "pos");
+        assert_eq!(theme.matched, default_parts[3]);
+        assert_eq!(theme.text, default_parts[4]);
+    }
+
+    #[test]
+    fn theme_from_colors_uses_defaults_for_empty_input() {
+        let theme = theme_from_colors("");
+        let default_parts: Vec<&str> = DEFAULT_COLORS.split(':').collect();
+
+        assert_eq!(theme.path, default_parts[0]);
+        assert_eq!(theme.line, default_parts[1]);
+        assert_eq!(theme.pos, default_parts[2]);
+        assert_eq!(theme.matched, default_parts[3]);
+        assert_eq!(theme.text, default_parts[4]);
+    }
+
+    #[test]
+    fn theme_from_colors_uses_defaults_for_empty_parts() {
+        let theme = theme_from_colors("path::pos");
+        let default_parts: Vec<&str> = DEFAULT_COLORS.split(':').collect();
+
+        assert_eq!(theme.path, "path");
+        assert_eq!(theme.line, default_parts[1]);
+        assert_eq!(theme.pos, "pos");
+        assert_eq!(theme.matched, default_parts[3]);
+        assert_eq!(theme.text, default_parts[4]);
+    }
+
+    #[test]
+    fn terminal_supports_color_for_env_rejects_non_terminal_stdout() {
+        assert!(!terminal_supports_color_for_env(
+            false,
+            false,
+            Some("xterm-256color"),
+            None,
+        ));
+    }
+
+    #[test]
+    fn terminal_supports_color_for_env_rejects_no_color_env() {
+        assert!(!terminal_supports_color_for_env(
+            true,
+            true,
+            Some("xterm-256color"),
+            None,
+        ));
+    }
+
+    #[test]
+    fn terminal_supports_color_for_env_rejects_dumb_term() {
+        assert!(!terminal_supports_color_for_env(
+            true,
+            false,
+            Some("dumb"),
+            Some("truecolor"),
+        ));
+    }
+
+    #[test]
+    fn terminal_supports_color_for_env_accepts_truecolor_colorterm() {
+        assert!(terminal_supports_color_for_env(
+            true,
+            false,
+            Some("xterm"),
+            Some("truecolor"),
+        ));
+    }
+
+    #[test]
+    fn terminal_supports_color_for_env_accepts_24bit_colorterm() {
+        assert!(terminal_supports_color_for_env(
+            true,
+            false,
+            Some("xterm"),
+            Some("24bit"),
+        ));
+    }
+
+    #[test]
+    fn terminal_supports_color_for_env_accepts_256color_term() {
+        assert!(terminal_supports_color_for_env(
+            true,
+            false,
+            Some("xterm-256color"),
+            None,
+        ));
+    }
+
+    #[test]
+    fn terminal_supports_color_for_env_rejects_basic_color_term() {
+        assert!(!terminal_supports_color_for_env(
+            true,
+            false,
+            Some("xterm"),
+            None,
+        ));
+    }
 }
 
 #[tokio::main]
 async fn main() -> io::Result<()> {
     let args = Args::parse();
-
-    PARSED_ARGS
-        .set(Args {
-            colors: args.colors.clone(),
-            theme: args.theme.clone(),
-            list_themes: args.list_themes,
-            no_abbrev: args.no_abbrev,
-            no_color: args.no_color,
-            pattern: args.pattern.clone(),
-        })
-        .unwrap();
 
     if args.list_themes {
         for (theme_name, _) in THEMES {
@@ -456,7 +605,7 @@ async fn main() -> io::Result<()> {
         return Ok(());
     }
 
-    let pattern_text = PARSED_ARGS.get().unwrap().pattern.clone().unwrap();
+    let pattern_text = args.pattern.clone().unwrap();
 
     let pattern = Regex::new(&pattern_text)
         .map_err(|err| io::Error::new(io::ErrorKind::InvalidInput, err))?;
@@ -485,20 +634,7 @@ async fn main() -> io::Result<()> {
         (None, None) => DEFAULT_COLORS.to_string(),
     };
 
-    let default_color_parts: Vec<&str> = DEFAULT_COLORS.split(':').collect();
-    let mut color_parts: Vec<&str> = colors.split(':').collect();
-
-    for i in (color_parts.len() - 1)..5 {
-        color_parts.push(default_color_parts[i]);
-    }
-
-    let theme = Arc::new(Theme {
-        path: color_parts[0].to_string(),
-        line: color_parts[1].to_string(),
-        pos: color_parts[2].to_string(),
-        matched: color_parts[3].to_string(),
-        text: color_parts[4].to_string(),
-    });
+    let theme = Arc::new(theme_from_colors(&colors));
 
     let regex = Arc::new(pattern);
     let stdout_lock = Arc::new(Mutex::new(()));
