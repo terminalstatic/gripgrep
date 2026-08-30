@@ -5,6 +5,11 @@ use std::fs::File;
 use std::io;
 use std::io::Read;
 use std::path::Path;
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::OnceLock;
+use tokio::fs as async_fs;
+use tokio::task::JoinSet;
 
 macro_rules! once {
     ($flag:expr, $body:block) => {
@@ -29,9 +34,18 @@ struct Args {
     pattern: String,
 }
 
-fn read_match_file(path: &Path, pattern: &Regex) -> io::Result<()> {
-    let contents = fs::read_to_string(path)?;
+pub(crate) static PARSED_ARGS: OnceLock<Args> = OnceLock::new();
 
+fn read_match_file(path: &Path, pattern: &Regex, color: Arc<String>) -> io::Result<()> {
+    let contents = fs::read_to_string(path)?;
+    let color = PARSED_ARGS
+        .get()
+        .unwrap()
+        .color
+        .clone()
+        .unwrap_or_else(|| RED_BOLD.to_string());
+
+    let mut filename_show = true;
     for (line_number, line) in contents.lines().enumerate() {
         let mut matches = pattern.find_iter(line).peekable();
         if matches.peek().is_none() {
@@ -41,13 +55,17 @@ fn read_match_file(path: &Path, pattern: &Regex) -> io::Result<()> {
         let mut last = 0;
         let mut prefix_show = true;
 
+        once!(filename_show, {
+            println!("{}{}{}", color, path.to_string_lossy(), RESET);
+        });
+
         for m in matches {
             //print! print!
             once!(prefix_show, {
                 print!("{}:", line_number);
             });
             print!("{}", &line[last..m.start()]);
-            print!("{}{}{}", RED_BOLD, m.as_str(), RESET);
+            print!("{}{}{}", color, m.as_str(), RESET);
             last = m.end();
         }
 
@@ -76,6 +94,45 @@ fn walk_dir(path: &Path, pattern: &Regex) -> io::Result<()> {
     Ok(())
 }
 
+fn collect_dirs(root: &Path) -> io::Result<Vec<PathBuf>> {
+    let mut dirs = Vec::new();
+
+    for entry in fs::read_dir(root)? {
+        let entry = entry?;
+        let path = entry.path();
+
+        if path.is_dir() {
+            dirs.push(path.clone());
+            dirs.extend(collect_dirs(&path)?);
+        }
+    }
+
+    Ok(dirs)
+}
+
+async fn search_dir(path: PathBuf, pattern: Arc<Regex>, color: Arc<String>) -> io::Result<String> {
+    let mut hits = String::new();
+
+    let mut entries = async_fs::read_dir(path).await?;
+
+    while let Some(entry) = entries.next_entry().await? {
+        let file_type = entry.file_type().await?;
+        if file_type.is_file() && is_text(&entry.path())? {
+            //println!("File: {:?}", entry.file_name());
+            read_match_file(&entry.path(), &pattern)?;
+        }
+    }
+
+    Ok(hits)
+}
+
+#[cfg(debug_assertions)]
+fn debug_print_dirs(dirs: &[PathBuf]) {
+    for dir in dirs {
+        println!("Directory: {}", dir.display());
+    }
+}
+
 fn is_text(path: &Path) -> io::Result<bool> {
     let mut file = File::open(path)?;
     let mut buf = [0u8; 8192];
@@ -86,13 +143,52 @@ fn is_text(path: &Path) -> io::Result<bool> {
     Ok(!buf.contains(&0) && std::str::from_utf8(buf).is_ok())
 }
 
-fn main() -> io::Result<()> {
-    let args = Args::parse();
-    let pattern = args.pattern.clone();
+#[tokio::main]
+async fn main() -> io::Result<()> {
+    let mut args = Args::parse();
+
+    if args.color.is_none() {
+        args.color = Some(RED_BOLD.to_string());
+    } else if let Some(color) = args.color.as_mut() {
+        *color = format!("\x1b[{}m", color);
+    }
+
+    PARSED_ARGS
+        .set(Args {
+            color: args.color.clone(),
+            pattern: args.pattern.clone(),
+        })
+        .unwrap();
+
+    let pattern_arg = PARSED_ARGS.get().unwrap().pattern.clone();
 
     let pattern =
-        Regex::new(&pattern).map_err(|err| io::Error::new(io::ErrorKind::InvalidInput, err))?;
+        Regex::new(&pattern_arg).map_err(|err| io::Error::new(io::ErrorKind::InvalidInput, err))?;
 
-    walk_dir(Path::new("."), &pattern)?;
+    let dirs = collect_dirs(Path::new("."))?;
+
+    //#[cfg(debug_assertions)]
+    //debug_print_dirs(&dirs);
+
+    let regex = Arc::new(pattern);
+    let color = Arc::new(args.color.clone().unwrap());
+
+    let mut set = JoinSet::new();
+    let max_concurrent = std::thread::available_parallelism()?.get();
+
+    for dir in dirs {
+        let regex = Arc::clone(&regex);
+        let color = Arc::clone(&color);
+
+        if set.len() >= max_concurrent {
+            set.join_next().await.unwrap()?;
+        }
+
+        set.spawn(async move {
+            search_dir(dir, regex, color).await;
+        });
+    }
+
+    //walk_dir(Path::new("."), &pattern)?;
     Ok(())
 }
