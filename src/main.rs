@@ -21,7 +21,7 @@ macro_rules! once {
         }
     };
 }
-const DEFAULT_COLORS: &str = "38;5;75:38;5;009:38;5;141:38;5;208:38;5;15";
+const DEFAULT_COLORS: &str = "38;5;75:38;5;009:38;5;141:38;5;214:38;5;15";
 const THEMES: &[(&str, &str)] = &[
     (
         "tokyo night",
@@ -65,6 +65,9 @@ const THEMES: &[(&str, &str)] = &[
 ];
 
 const RESET: &str = "\x1b[0m";
+const ABBREV_THRESHOLD: usize = 240;
+const ABBREV_CONTEXT: usize = 80;
+const ELLIPSIS: &str = "...";
 
 #[derive(Parser, Debug)]
 #[command(version, about = "A grep like tool")]
@@ -80,6 +83,10 @@ struct Args {
     // List available named themes
     #[arg(long = "themes-list")]
     list_themes: bool,
+
+    // Print full matched lines instead of abbreviating long lines
+    #[arg(long = "no-abbrev")]
+    no_abbrev: bool,
 
     // The pattern to match
     #[arg(required_unless_present = "list_themes")]
@@ -112,7 +119,126 @@ fn formatted_theme_list() -> String {
         .join("\n")
 }
 
-fn read_match_file(file_path: &Path, pattern: &Regex, theme: &Arc<Theme>) -> io::Result<String> {
+fn previous_char_boundary(text: &str, mut index: usize) -> usize {
+    while index > 0 && !text.is_char_boundary(index) {
+        index -= 1;
+    }
+
+    index
+}
+
+fn next_char_boundary(text: &str, mut index: usize) -> usize {
+    while index < text.len() && !text.is_char_boundary(index) {
+        index += 1;
+    }
+
+    index
+}
+
+fn push_themed_text(output: &mut String, theme: &Theme, text: &str) {
+    output.push_str(&format!("\x1b[{}m{}{}", theme.text, text, RESET));
+}
+
+fn render_line_segment(
+    output: &mut String,
+    line: &str,
+    match_ranges: &[(usize, usize)],
+    theme: &Theme,
+    start: usize,
+    end: usize,
+) {
+    let mut cursor = start;
+
+    for &(match_start, match_end) in match_ranges {
+        if match_end <= start {
+            continue;
+        }
+        if match_start >= end {
+            break;
+        }
+
+        push_themed_text(output, theme, &line[cursor..match_start]);
+        output.push_str(&format!(
+            "\x1b[{}m{}{}",
+            theme.matched,
+            &line[match_start..match_end],
+            RESET
+        ));
+        cursor = match_end;
+    }
+
+    push_themed_text(output, theme, &line[cursor..end]);
+}
+
+fn render_matched_line(
+    line: &str,
+    match_ranges: &[(usize, usize)],
+    theme: &Theme,
+    no_abbrev: bool,
+) -> String {
+    if no_abbrev || line.len() <= ABBREV_THRESHOLD {
+        let mut output = String::new();
+        render_line_segment(&mut output, line, match_ranges, theme, 0, line.len());
+        return output;
+    }
+
+    let mut windows: Vec<(usize, usize)> = match_ranges
+        .iter()
+        .map(|&(match_start, match_end)| {
+            let start = previous_char_boundary(line, match_start.saturating_sub(ABBREV_CONTEXT));
+            let end = next_char_boundary(
+                line,
+                match_end.saturating_add(ABBREV_CONTEXT).min(line.len()),
+            );
+            (start, end)
+        })
+        .collect();
+
+    windows.sort_unstable();
+
+    let mut merged_windows: Vec<(usize, usize)> = Vec::new();
+    for (start, end) in windows {
+        if let Some((_, previous_end)) = merged_windows.last_mut()
+            && start <= *previous_end
+        {
+            *previous_end = (*previous_end).max(end);
+            continue;
+        }
+
+        merged_windows.push((start, end));
+    }
+
+    let mut output = String::new();
+
+    for (index, (start, end)) in merged_windows.into_iter().enumerate() {
+        if index == 0 {
+            if start > 0 {
+                push_themed_text(&mut output, theme, ELLIPSIS);
+            }
+        } else {
+            push_themed_text(&mut output, theme, ELLIPSIS);
+        }
+
+        render_line_segment(&mut output, line, match_ranges, theme, start, end);
+    }
+
+    if match_ranges
+        .last()
+        .map(|(_, last_match_end)| last_match_end.saturating_add(ABBREV_CONTEXT) < line.len())
+        .unwrap_or(false)
+    {
+        push_themed_text(&mut output, theme, ELLIPSIS);
+    }
+
+    output
+}
+
+fn read_match_file(
+    file_path: &Path,
+    pattern: &Regex,
+    theme: &Arc<Theme>,
+    no_abbrev: bool,
+) -> io::Result<String> {
     let mut result = String::new();
     let contents = fs::read_to_string(file_path)?;
 
@@ -121,15 +247,16 @@ fn read_match_file(file_path: &Path, pattern: &Regex, theme: &Arc<Theme>) -> io:
     let mut index_prefix_lines: Vec<(String, usize)> = Vec::new();
 
     for (line_number, line) in contents.lines().enumerate() {
-        let mut matches = pattern.find_iter(line).peekable();
-        if matches.peek().is_none() {
+        let match_ranges: Vec<(usize, usize)> = pattern
+            .find_iter(line)
+            .map(|matched| (matched.start(), matched.end()))
+            .collect();
+        if match_ranges.is_empty() {
             continue;
         }
 
         let mut index_prefix = String::new();
         let mut index_prefix_len = 0;
-        let mut line_output = String::new();
-        let mut last = 0;
         let mut show_prefix = true;
 
         once!(show_filename, {
@@ -141,8 +268,7 @@ fn read_match_file(file_path: &Path, pattern: &Regex, theme: &Arc<Theme>) -> io:
             ));
         });
 
-        for m in matches {
-            //print! print!
+        for &(match_start, _) in &match_ranges {
             once!(show_prefix, {
                 index_prefix.push_str(&format!(
                     "\x1b[{}m{}{}:",
@@ -152,32 +278,11 @@ fn read_match_file(file_path: &Path, pattern: &Regex, theme: &Arc<Theme>) -> io:
                 ));
                 index_prefix_len += (line_number + 1).to_string().len() + 1;
             });
-            index_prefix.push_str(&format!("\x1b[{}m{}{}:", theme.pos, m.start(), RESET));
-            index_prefix_len += m.start().to_string().len() + 1;
-            line_output.push_str(&format!(
-                "\x1b[{}m{}{}",
-                theme.text,
-                &line[last..m.start()],
-                RESET
-            ));
-
-            let formatted_match = format!(
-                "{}{}{}",
-                format!("\x1b[{}m", theme.matched),
-                m.as_str(),
-                RESET
-            );
-            line_output.push_str(&formatted_match);
-            last = m.end();
+            index_prefix.push_str(&format!("\x1b[{}m{}{}:", theme.pos, match_start, RESET));
+            index_prefix_len += match_start.to_string().len() + 1;
         }
         index_prefix_lines.push((index_prefix, index_prefix_len));
-        matched_lines.push(format!(
-            "{}\x1b[{}m{}{}",
-            &line_output,
-            theme.text,
-            &line[last..],
-            RESET
-        ));
+        matched_lines.push(render_matched_line(line, &match_ranges, theme, no_abbrev));
     }
 
     let longest_index_prefix_len = index_prefix_lines.iter().map(|(_, len)| *len).max();
@@ -219,6 +324,7 @@ async fn search_dir(
     pattern: Arc<Regex>,
     theme: Arc<Theme>,
     stdout_lock: Arc<Mutex<()>>,
+    no_abbrev: bool,
 ) -> io::Result<()> {
     let mut entries = async_fs::read_dir(dir_path).await?;
 
@@ -228,7 +334,7 @@ async fn search_dir(
 
         if file_type.is_file() && is_text(&entry_path)? {
             //println!("File: {:?}", entry.file_name());
-            let output = read_match_file(&entry_path, &pattern, &theme)?;
+            let output = read_match_file(&entry_path, &pattern, &theme, no_abbrev)?;
 
             if !output.is_empty() {
                 let _guard = stdout_lock.lock().await;
@@ -267,6 +373,7 @@ async fn main() -> io::Result<()> {
             colors: args.colors.clone(),
             theme: args.theme.clone(),
             list_themes: args.list_themes,
+            no_abbrev: args.no_abbrev,
             pattern: args.pattern.clone(),
         })
         .unwrap();
@@ -339,7 +446,9 @@ async fn main() -> io::Result<()> {
             let inner = res.map_err(io::Error::other)?;
             inner?;
         }
-        set.spawn(async move { search_dir(dir_path, regex, theme, stdout_lock).await });
+        set.spawn(
+            async move { search_dir(dir_path, regex, theme, stdout_lock, args.no_abbrev).await },
+        );
     }
 
     while let Some(res) = set.join_next().await {
