@@ -86,12 +86,10 @@ fn read_match_file(path: &Path, pattern: &Regex, color: &Arc<String>) -> io::Res
         let len_diff = (max_len + 1) - index_len;
         //println!("{}-{}-{}", max_len, index_len, len_diff);
 
-        let padded_matched_line = format!(
-            "{:>len_diff$}",
-            matched_line,
-            len_diff = len_diff + matched_line.len()
-        );
-        result.push_str(&format!("{}{}\n", index_line, padded_matched_line));
+        result.push_str(index_line);
+        result.push_str(&" ".repeat(len_diff));
+        result.push_str(matched_line);
+        result.push('\n');
     }
 
     Ok(result)
@@ -176,6 +174,12 @@ async fn main() -> io::Result<()> {
 
     let pattern =
         Regex::new(&pattern_arg).map_err(|err| io::Error::new(io::ErrorKind::InvalidInput, err))?;
+    if pattern.is_match("") {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "pattern must not match the empty string",
+        ));
+    }
 
     let mut dirs = vec![PathBuf::from(".")];
     dirs.extend(collect_dirs(Path::new("."))?);
