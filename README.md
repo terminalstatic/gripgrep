@@ -8,7 +8,7 @@ matching file paths, line numbers, match positions, and highlighted matching tex
 when color output is supported by the terminal.
 
 I'm doing a major rewrite of an Elixir project in Rust, and this is my "get used
-to Rust again" project. There's also some ricing involved in regards to my motivation for tool, plus a bit of Omarchy
+to Rust again" project. There's also some ricing involved in regards to my motivation for this tool, plus a bit of Omarchy
 influence :).
 
 I'll keep extending this to fit my scripting needs.
