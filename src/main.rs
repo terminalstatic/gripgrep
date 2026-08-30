@@ -20,8 +20,7 @@ macro_rules! once {
         }
     };
 }
-
-const RED_BOLD: &str = "\x1b[1;31m";
+const DEFAULT_COLORS: &str = "38;5;75:38;5;009:38;5;141:38;5;208:38;5;15";
 const RESET: &str = "\x1b[0m";
 
 #[derive(Parser, Debug)]
@@ -29,15 +28,24 @@ const RESET: &str = "\x1b[0m";
 struct Args {
     // Highlighting Color
     #[arg(short, long)]
-    color: Option<String>,
+    colors: Option<String>,
 
     // The pattern to match
     pattern: String,
 }
 
+#[derive(Debug)]
+struct Theme {
+    path: String,
+    line: String,
+    pos: String,
+    matched: String,
+    text: String,
+}
+
 pub(crate) static PARSED_ARGS: OnceLock<Args> = OnceLock::new();
 
-fn read_match_file(path: &Path, pattern: &Regex, color: &Arc<String>) -> io::Result<String> {
+fn read_match_file(path: &Path, pattern: &Regex, theme: &Arc<Theme>) -> io::Result<String> {
     let mut result = String::new();
     let contents = fs::read_to_string(path)?;
 
@@ -57,24 +65,49 @@ fn read_match_file(path: &Path, pattern: &Regex, color: &Arc<String>) -> io::Res
         let mut prefix_show = true;
 
         once!(filename_show, {
-            result.push_str(&format!("{}{}{}\n", color, path.to_string_lossy(), RESET));
+            result.push_str(&format!(
+                "{}{}{}\n",
+                format!("\x1b[{}m", theme.path),
+                path.to_string_lossy(),
+                RESET
+            ));
         });
 
         for m in matches {
             //print! print!
             once!(prefix_show, {
-                indexes.push_str(&format!("{}:", line_number + 1));
+                indexes.push_str(&format!(
+                    "\x1b[{}m{}{}:",
+                    theme.line,
+                    line_number + 1,
+                    RESET
+                ));
             });
-            indexes.push_str(&format!("{}:", m.start()));
-            matched.push_str(&format!("{}", &line[last..m.start()]));
-            //print!("{}{}{}", color, m.as_str(), RESET);
+            indexes.push_str(&format!("\x1b[{}m{}{}:", theme.pos, m.start(), RESET));
+            matched.push_str(&format!(
+                "\x1b[{}m{}{}",
+                theme.text,
+                &line[last..m.start()],
+                RESET
+            ));
 
-            let formatted = format!("{}{}{}", color, m.as_str(), RESET);
+            let formatted = format!(
+                "{}{}{}",
+                format!("\x1b[{}m", theme.matched),
+                m.as_str(),
+                RESET
+            );
             matched.push_str(&formatted);
             last = m.end();
         }
         indexes_lines.push(indexes);
-        matched_lines.push(format!("{}{}", &matched, &line[last..]));
+        matched_lines.push(format!(
+            "{}\x1b[{}m{}{}",
+            &matched,
+            theme.text,
+            &line[last..],
+            RESET
+        ));
     }
 
     let longest_index = indexes_lines.iter().max_by_key(|i| i.len());
@@ -114,7 +147,7 @@ fn collect_dirs(root: &Path) -> io::Result<Vec<PathBuf>> {
 async fn search_dir(
     path: PathBuf,
     pattern: Arc<Regex>,
-    color: Arc<String>,
+    theme: Arc<Theme>,
     stdout_lock: Arc<Mutex<()>>,
 ) -> io::Result<()> {
     let mut entries = async_fs::read_dir(path).await?;
@@ -123,7 +156,7 @@ async fn search_dir(
         let file_type = entry.file_type().await?;
         if file_type.is_file() && is_text(&entry.path())? {
             //println!("File: {:?}", entry.file_name());
-            let output = read_match_file(&entry.path(), &pattern, &color)?;
+            let output = read_match_file(&entry.path(), &pattern, &theme)?;
 
             if !output.is_empty() {
                 let _guard = stdout_lock.lock().await;
@@ -157,19 +190,16 @@ fn is_text(path: &Path) -> io::Result<bool> {
 async fn main() -> io::Result<()> {
     let mut args = Args::parse();
 
-    if args.color.is_none() {
-        args.color = Some(RED_BOLD.to_string());
-    } else if let Some(color) = args.color.as_mut() {
-        *color = format!("\x1b[{}m", color);
-    }
+    let mut colors = String::new();
 
     PARSED_ARGS
         .set(Args {
-            color: args.color.clone(),
+            colors: args.colors.clone(),
             pattern: args.pattern.clone(),
         })
         .unwrap();
 
+    let colors_arg = PARSED_ARGS.get().unwrap().colors.clone();
     let pattern_arg = PARSED_ARGS.get().unwrap().pattern.clone();
 
     let pattern =
@@ -183,13 +213,27 @@ async fn main() -> io::Result<()> {
 
     let mut dirs = vec![PathBuf::from(".")];
     dirs.extend(collect_dirs(Path::new("."))?);
-
     //#[cfg(debug_assertions)]
     //debug_print_dirs(&dirs);
 
-    let regex = Arc::new(pattern);
-    let color = Arc::new(args.color.clone().unwrap());
+    let colors = args.colors.clone().unwrap_or(DEFAULT_COLORS.to_string());
 
+    let default_colors_vec: Vec<&str> = DEFAULT_COLORS.split(':').collect();
+    let mut colors_vec: Vec<&str> = colors.split(':').collect();
+
+    for i in (colors_vec.len() - 1)..5 {
+        colors_vec.push(default_colors_vec[i]);
+    }
+
+    let theme = Arc::new(Theme {
+        path: colors_vec[0].to_string(),
+        line: colors_vec[1].to_string(),
+        pos: colors_vec[2].to_string(),
+        matched: colors_vec[3].to_string(),
+        text: colors_vec[4].to_string(),
+    });
+
+    let regex = Arc::new(pattern);
     let stdout_lock = Arc::new(Mutex::new(()));
 
     let mut set = JoinSet::new();
@@ -197,7 +241,7 @@ async fn main() -> io::Result<()> {
 
     for dir in dirs {
         let regex = Arc::clone(&regex);
-        let color = Arc::clone(&color);
+        let theme = Arc::clone(&theme);
         let stdout_lock = Arc::clone(&stdout_lock);
 
         if set.len() >= max_concurrent {
@@ -205,7 +249,7 @@ async fn main() -> io::Result<()> {
             let inner = res.map_err(io::Error::other)?;
             inner?;
         }
-        set.spawn(async move { search_dir(dir, regex, color, stdout_lock).await });
+        set.spawn(async move { search_dir(dir, regex, theme, stdout_lock).await });
     }
 
     while let Some(res) = set.join_next().await {
