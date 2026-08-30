@@ -284,7 +284,28 @@ fn read_match_file(
     no_color: bool,
 ) -> io::Result<String> {
     let mut result = String::new();
-    let contents = fs::read_to_string(file_path)?;
+    let mut file = File::open(file_path)?;
+    let mut bytes = Vec::new();
+
+    let mut prefix = [0u8; 8192];
+    let prefix_len = file.read(&mut prefix)?;
+    let prefix = &prefix[..prefix_len];
+
+    if prefix.contains(&0) {
+        return Ok(String::new());
+    }
+
+    bytes.extend_from_slice(prefix);
+    file.read_to_end(&mut bytes)?;
+
+    if bytes.contains(&0) {
+        return Ok(String::new());
+    }
+
+    let contents = match String::from_utf8(bytes) {
+        Ok(contents) => contents,
+        Err(_) => return Ok(String::new()),
+    };
 
     let mut show_filename = true;
     let mut matched_lines: Vec<String> = Vec::new();
@@ -402,10 +423,6 @@ async fn search_dir(
             let theme = Arc::clone(&theme);
 
             let output = tokio::task::spawn_blocking(move || -> io::Result<String> {
-                if !is_text(&entry_path)? {
-                    return Ok(String::new());
-                }
-
                 read_match_file(&entry_path, &pattern, &theme, no_abbrev, no_color)
             })
             .await
@@ -427,16 +444,6 @@ fn debug_print_dirs(dir_paths: &[PathBuf]) {
     for dir_path in dir_paths {
         println!("Directory: {}", dir_path.display());
     }
-}
-
-fn is_text(file_path: &Path) -> io::Result<bool> {
-    let mut file = File::open(file_path)?;
-    let mut buf = [0u8; 8192];
-
-    let n = file.read(&mut buf)?;
-    let buf = &buf[..n];
-
-    Ok(!buf.contains(&0) && std::str::from_utf8(buf).is_ok())
 }
 
 fn terminal_supports_color_for_env(
