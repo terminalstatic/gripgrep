@@ -269,6 +269,8 @@ fn read_match_file(
         });
 
         for &(match_start, _) in &match_ranges {
+            let display_pos = line[..match_start].chars().count() + 1;
+
             once!(show_prefix, {
                 index_prefix.push_str(&format!(
                     "\x1b[{}m{}{}:",
@@ -278,8 +280,8 @@ fn read_match_file(
                 ));
                 index_prefix_len += (line_number + 1).to_string().len() + 1;
             });
-            index_prefix.push_str(&format!("\x1b[{}m{}{}:", theme.pos, match_start, RESET));
-            index_prefix_len += match_start.to_string().len() + 1;
+            index_prefix.push_str(&format!("\x1b[{}m{}{}:", theme.pos, display_pos, RESET));
+            index_prefix_len += display_pos.to_string().len() + 1;
         }
         index_prefix_lines.push((index_prefix, index_prefix_len));
         matched_lines.push(render_matched_line(line, &match_ranges, theme, no_abbrev));
