@@ -9,6 +9,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::OnceLock;
 use tokio::fs as async_fs;
+use tokio::sync::Mutex;
 use tokio::task::JoinSet;
 
 macro_rules! once {
@@ -36,7 +37,8 @@ struct Args {
 
 pub(crate) static PARSED_ARGS: OnceLock<Args> = OnceLock::new();
 
-fn read_match_file(path: &Path, pattern: &Regex, color: &Arc<String>) -> io::Result<()> {
+fn read_match_file(path: &Path, pattern: &Regex, color: &Arc<String>) -> io::Result<String> {
+    let mut result = String::new();
     let contents = fs::read_to_string(path)?;
 
     let mut filename_show = true;
@@ -55,7 +57,7 @@ fn read_match_file(path: &Path, pattern: &Regex, color: &Arc<String>) -> io::Res
         let mut prefix_show = true;
 
         once!(filename_show, {
-            println!("{}{}{}", color, path.to_string_lossy(), RESET);
+            indexes.push_str(&format!("{}{}{}\n", color, path.to_string_lossy(), RESET));
         });
 
         for m in matches {
@@ -89,9 +91,10 @@ fn read_match_file(path: &Path, pattern: &Regex, color: &Arc<String>) -> io::Res
             matched_line,
             len_diff = len_diff + matched_line.len()
         );
-        println!("{}{}", &index_line, padded_matched_line);
+        result.push_str(&format!("{}{}\n", index_line, padded_matched_line));
     }
-    Ok(())
+
+    Ok(result)
 }
 
 fn collect_dirs(root: &Path) -> io::Result<Vec<PathBuf>> {
@@ -110,14 +113,24 @@ fn collect_dirs(root: &Path) -> io::Result<Vec<PathBuf>> {
     Ok(dirs)
 }
 
-async fn search_dir(path: PathBuf, pattern: Arc<Regex>, color: Arc<String>) -> io::Result<()> {
+async fn search_dir(
+    path: PathBuf,
+    pattern: Arc<Regex>,
+    color: Arc<String>,
+    stdout_lock: Arc<Mutex<()>>,
+) -> io::Result<()> {
     let mut entries = async_fs::read_dir(path).await?;
 
     while let Some(entry) = entries.next_entry().await? {
         let file_type = entry.file_type().await?;
         if file_type.is_file() && is_text(&entry.path())? {
             //println!("File: {:?}", entry.file_name());
-            read_match_file(&entry.path(), &pattern, &color)?;
+            let output = read_match_file(&entry.path(), &pattern, &color)?;
+
+            if !output.is_empty() {
+                let _guard = stdout_lock.lock().await;
+                print!("{output}");
+            }
         }
     }
 
@@ -172,20 +185,25 @@ async fn main() -> io::Result<()> {
     let regex = Arc::new(pattern);
     let color = Arc::new(args.color.clone().unwrap());
 
+    let stdout_lock = Arc::new(Mutex::new(()));
+
     let mut set = JoinSet::new();
     let max_concurrent = std::thread::available_parallelism()?.get();
 
     for dir in dirs {
         let regex = Arc::clone(&regex);
         let color = Arc::clone(&color);
+        let stdout_lock = Arc::clone(&stdout_lock);
 
         if set.len() >= max_concurrent {
-            set.join_next().await.unwrap()?;
+            let _ = set.join_next().await.unwrap()?;
         }
 
-        set.spawn(async move {
-            let _ = search_dir(dir, regex, color).await;
-        });
+        set.spawn(async move { search_dir(dir, regex, color, stdout_lock).await });
+    }
+
+    while let Some(res) = set.join_next().await {
+        res??;
     }
 
     Ok(())
