@@ -36,22 +36,21 @@ struct Args {
 
 pub(crate) static PARSED_ARGS: OnceLock<Args> = OnceLock::new();
 
-fn read_match_file(path: &Path, pattern: &Regex, color: Arc<String>) -> io::Result<()> {
+fn read_match_file(path: &Path, pattern: &Regex, color: &Arc<String>) -> io::Result<()> {
     let contents = fs::read_to_string(path)?;
-    let color = PARSED_ARGS
-        .get()
-        .unwrap()
-        .color
-        .clone()
-        .unwrap_or_else(|| RED_BOLD.to_string());
 
     let mut filename_show = true;
+    let mut matched_lines: Vec<String> = Vec::new();
+    let mut indexes_lines: Vec<String> = Vec::new();
+
     for (line_number, line) in contents.lines().enumerate() {
         let mut matches = pattern.find_iter(line).peekable();
         if matches.peek().is_none() {
             continue;
         }
 
+        let mut indexes = String::new();
+        let mut matched = String::new();
         let mut last = 0;
         let mut prefix_show = true;
 
@@ -62,35 +61,36 @@ fn read_match_file(path: &Path, pattern: &Regex, color: Arc<String>) -> io::Resu
         for m in matches {
             //print! print!
             once!(prefix_show, {
-                print!("{}:", line_number);
+                indexes.push_str(&format!("{}:", line_number));
             });
-            print!("{}", &line[last..m.start()]);
-            print!("{}{}{}", color, m.as_str(), RESET);
+            indexes.push_str(&format!("{}:", m.start()));
+            matched.push_str(&format!("{}", &line[last..m.start()]));
+            //print!("{}{}{}", color, m.as_str(), RESET);
+
+            let formatted = format!("{}{}{}", color, m.as_str(), RESET);
+            matched.push_str(&formatted);
             last = m.end();
         }
-
-        println!("{}", &line[last..]);
-    }
-    Ok(())
-}
-
-fn walk_dir(path: &Path, pattern: &Regex) -> io::Result<()> {
-    for entry in fs::read_dir(path)? {
-        let entry = entry?;
-        let path = entry.path();
-
-        if path.is_dir() {
-            walk_dir(&path, pattern)?;
-        } else {
-            let is_text = is_text(&path);
-            match is_text {
-                Ok(true) => read_match_file(&path, pattern)?,
-                Ok(false) => {}
-                Err(_) => {}
-            }
-        }
+        indexes_lines.push(indexes);
+        matched_lines.push(format!("{}{}", &matched, &line[last..]));
     }
 
+    let longest_index = indexes_lines.iter().max_by_key(|i| i.len());
+
+    let max_len = longest_index.map(|i| i.len()).unwrap_or(0);
+
+    for (index_line, matched_line) in indexes_lines.iter().zip(matched_lines.iter()) {
+        let index_len = index_line.len();
+        let len_diff = (max_len + 1) - index_len;
+        //println!("{}-{}-{}", max_len, index_len, len_diff);
+
+        let padded_matched_line = format!(
+            "{:>len_diff$}",
+            matched_line,
+            len_diff = len_diff + matched_line.len()
+        );
+        println!("{}{}", &index_line, padded_matched_line);
+    }
     Ok(())
 }
 
@@ -110,22 +110,21 @@ fn collect_dirs(root: &Path) -> io::Result<Vec<PathBuf>> {
     Ok(dirs)
 }
 
-async fn search_dir(path: PathBuf, pattern: Arc<Regex>, color: Arc<String>) -> io::Result<String> {
-    let mut hits = String::new();
-
+async fn search_dir(path: PathBuf, pattern: Arc<Regex>, color: Arc<String>) -> io::Result<()> {
     let mut entries = async_fs::read_dir(path).await?;
 
     while let Some(entry) = entries.next_entry().await? {
         let file_type = entry.file_type().await?;
         if file_type.is_file() && is_text(&entry.path())? {
             //println!("File: {:?}", entry.file_name());
-            read_match_file(&entry.path(), &pattern)?;
+            read_match_file(&entry.path(), &pattern, &color)?;
         }
     }
 
-    Ok(hits)
+    Ok(())
 }
 
+#[allow(dead_code)]
 #[cfg(debug_assertions)]
 fn debug_print_dirs(dirs: &[PathBuf]) {
     for dir in dirs {
@@ -185,10 +184,9 @@ async fn main() -> io::Result<()> {
         }
 
         set.spawn(async move {
-            search_dir(dir, regex, color).await;
+            let _ = search_dir(dir, regex, color).await;
         });
     }
 
-    //walk_dir(Path::new("."), &pattern)?;
     Ok(())
 }
