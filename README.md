@@ -11,6 +11,9 @@ I'm doing a major rewrite of an Elixir project in Rust, and this is my "get used
 to Rust again" project. There's also some ricing involved in regards to my motivation for this tool, plus a bit of Omarchy
 influence :).
 
+Also it is opinionated in that it only tries to match in text files, see for example:\
+https://github.com/terminalstatic/gripgrep/blob/4313502f2e2e562765a38d5b6d80483ececb9876/src/main.rs#L294
+
 I'll keep extending this to fit my scripting needs.
 
 ## Install
