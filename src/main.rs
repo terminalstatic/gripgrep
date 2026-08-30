@@ -57,13 +57,13 @@ fn read_match_file(path: &Path, pattern: &Regex, color: &Arc<String>) -> io::Res
         let mut prefix_show = true;
 
         once!(filename_show, {
-            indexes.push_str(&format!("{}{}{}\n", color, path.to_string_lossy(), RESET));
+            result.push_str(&format!("{}{}{}\n", color, path.to_string_lossy(), RESET));
         });
 
         for m in matches {
             //print! print!
             once!(prefix_show, {
-                indexes.push_str(&format!("{}:", line_number));
+                indexes.push_str(&format!("{}:", line_number + 1));
             });
             indexes.push_str(&format!("{}:", m.start()));
             matched.push_str(&format!("{}", &line[last..m.start()]));
@@ -177,7 +177,8 @@ async fn main() -> io::Result<()> {
     let pattern =
         Regex::new(&pattern_arg).map_err(|err| io::Error::new(io::ErrorKind::InvalidInput, err))?;
 
-    let dirs = collect_dirs(Path::new("."))?;
+    let mut dirs = vec![PathBuf::from(".")];
+    dirs.extend(collect_dirs(Path::new("."))?);
 
     //#[cfg(debug_assertions)]
     //debug_print_dirs(&dirs);
@@ -196,14 +197,16 @@ async fn main() -> io::Result<()> {
         let stdout_lock = Arc::clone(&stdout_lock);
 
         if set.len() >= max_concurrent {
-            let _ = set.join_next().await.unwrap()?;
+            let res = set.join_next().await.expect("JoinSet unexpectedly empty");
+            let inner = res.map_err(io::Error::other)?;
+            inner?;
         }
-
         set.spawn(async move { search_dir(dir, regex, color, stdout_lock).await });
     }
 
     while let Some(res) = set.join_next().await {
-        res??;
+        let inner = res.map_err(io::Error::other)?;
+        inner?;
     }
 
     Ok(())
