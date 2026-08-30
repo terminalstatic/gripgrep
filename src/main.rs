@@ -3,6 +3,7 @@ use regex::Regex;
 use std::fs;
 use std::fs::File;
 use std::io;
+use std::io::IsTerminal;
 use std::io::Read;
 use std::path::Path;
 use std::path::PathBuf;
@@ -88,6 +89,10 @@ struct Args {
     #[arg(long = "no-abbrev")]
     no_abbrev: bool,
 
+    // Disable ANSI color output
+    #[arg(long = "no-color")]
+    no_color: bool,
+
     // The pattern to match
     #[arg(required_unless_present = "list_themes")]
     pattern: Option<String>,
@@ -135,8 +140,12 @@ fn next_char_boundary(text: &str, mut index: usize) -> usize {
     index
 }
 
-fn push_themed_text(output: &mut String, theme: &Theme, text: &str) {
-    output.push_str(&format!("\x1b[{}m{}{}", theme.text, text, RESET));
+fn push_themed_text(output: &mut String, theme: &Theme, text: &str, no_color: bool) {
+    if no_color {
+        output.push_str(text);
+    } else {
+        output.push_str(&format!("\x1b[{}m{}{}", theme.text, text, RESET));
+    }
 }
 
 fn render_line_segment(
@@ -144,6 +153,7 @@ fn render_line_segment(
     line: &str,
     match_ranges: &[(usize, usize)],
     theme: &Theme,
+    no_color: bool,
     start: usize,
     end: usize,
 ) {
@@ -157,17 +167,21 @@ fn render_line_segment(
             break;
         }
 
-        push_themed_text(output, theme, &line[cursor..match_start]);
-        output.push_str(&format!(
-            "\x1b[{}m{}{}",
-            theme.matched,
-            &line[match_start..match_end],
-            RESET
-        ));
+        push_themed_text(output, theme, &line[cursor..match_start], no_color);
+        if no_color {
+            output.push_str(&line[match_start..match_end]);
+        } else {
+            output.push_str(&format!(
+                "\x1b[{}m{}{}",
+                theme.matched,
+                &line[match_start..match_end],
+                RESET
+            ));
+        }
         cursor = match_end;
     }
 
-    push_themed_text(output, theme, &line[cursor..end]);
+    push_themed_text(output, theme, &line[cursor..end], no_color);
 }
 
 fn render_matched_line(
@@ -175,10 +189,19 @@ fn render_matched_line(
     match_ranges: &[(usize, usize)],
     theme: &Theme,
     no_abbrev: bool,
+    no_color: bool,
 ) -> String {
     if no_abbrev || line.len() <= ABBREV_THRESHOLD {
         let mut output = String::new();
-        render_line_segment(&mut output, line, match_ranges, theme, 0, line.len());
+        render_line_segment(
+            &mut output,
+            line,
+            match_ranges,
+            theme,
+            no_color,
+            0,
+            line.len(),
+        );
         return output;
     }
 
@@ -213,13 +236,13 @@ fn render_matched_line(
     for (index, (start, end)) in merged_windows.into_iter().enumerate() {
         if index == 0 {
             if start > 0 {
-                push_themed_text(&mut output, theme, ELLIPSIS);
+                push_themed_text(&mut output, theme, ELLIPSIS, no_color);
             }
         } else {
-            push_themed_text(&mut output, theme, ELLIPSIS);
+            push_themed_text(&mut output, theme, ELLIPSIS, no_color);
         }
 
-        render_line_segment(&mut output, line, match_ranges, theme, start, end);
+        render_line_segment(&mut output, line, match_ranges, theme, no_color, start, end);
     }
 
     if match_ranges
@@ -227,7 +250,7 @@ fn render_matched_line(
         .map(|(_, last_match_end)| last_match_end.saturating_add(ABBREV_CONTEXT) < line.len())
         .unwrap_or(false)
     {
-        push_themed_text(&mut output, theme, ELLIPSIS);
+        push_themed_text(&mut output, theme, ELLIPSIS, no_color);
     }
 
     output
@@ -238,6 +261,7 @@ fn read_match_file(
     pattern: &Regex,
     theme: &Arc<Theme>,
     no_abbrev: bool,
+    no_color: bool,
 ) -> io::Result<String> {
     let mut result = String::new();
     let contents = fs::read_to_string(file_path)?;
@@ -260,31 +284,49 @@ fn read_match_file(
         let mut show_prefix = true;
 
         once!(show_filename, {
-            result.push_str(&format!(
-                "{}{}{}\n",
-                format!("\x1b[{}m", theme.path),
-                file_path.to_string_lossy(),
-                RESET
-            ));
+            if no_color {
+                result.push_str(&format!("{}\n", file_path.to_string_lossy()));
+            } else {
+                result.push_str(&format!(
+                    "{}{}{}\n",
+                    format!("\x1b[{}m", theme.path),
+                    file_path.to_string_lossy(),
+                    RESET
+                ));
+            }
         });
 
         for &(match_start, _) in &match_ranges {
             let display_pos = line[..match_start].chars().count() + 1;
 
             once!(show_prefix, {
-                index_prefix.push_str(&format!(
-                    "\x1b[{}m{}{}:",
-                    theme.line,
-                    line_number + 1,
-                    RESET
-                ));
+                if no_color {
+                    index_prefix.push_str(&format!("{}:", line_number + 1));
+                } else {
+                    index_prefix.push_str(&format!(
+                        "\x1b[{}m{}{}:",
+                        theme.line,
+                        line_number + 1,
+                        RESET
+                    ));
+                }
                 index_prefix_len += (line_number + 1).to_string().len() + 1;
             });
-            index_prefix.push_str(&format!("\x1b[{}m{}{}:", theme.pos, display_pos, RESET));
+            if no_color {
+                index_prefix.push_str(&format!("{}:", display_pos));
+            } else {
+                index_prefix.push_str(&format!("\x1b[{}m{}{}:", theme.pos, display_pos, RESET));
+            }
             index_prefix_len += display_pos.to_string().len() + 1;
         }
         index_prefix_lines.push((index_prefix, index_prefix_len));
-        matched_lines.push(render_matched_line(line, &match_ranges, theme, no_abbrev));
+        matched_lines.push(render_matched_line(
+            line,
+            &match_ranges,
+            theme,
+            no_abbrev,
+            no_color,
+        ));
     }
 
     let longest_index_prefix_len = index_prefix_lines.iter().map(|(_, len)| *len).max();
@@ -327,6 +369,7 @@ async fn search_dir(
     theme: Arc<Theme>,
     stdout_lock: Arc<Mutex<()>>,
     no_abbrev: bool,
+    no_color: bool,
 ) -> io::Result<()> {
     let mut entries = async_fs::read_dir(dir_path).await?;
 
@@ -336,7 +379,7 @@ async fn search_dir(
 
         if file_type.is_file() && is_text(&entry_path)? {
             //println!("File: {:?}", entry.file_name());
-            let output = read_match_file(&entry_path, &pattern, &theme, no_abbrev)?;
+            let output = read_match_file(&entry_path, &pattern, &theme, no_abbrev, no_color)?;
 
             if !output.is_empty() {
                 let _guard = stdout_lock.lock().await;
@@ -366,6 +409,30 @@ fn is_text(file_path: &Path) -> io::Result<bool> {
     Ok(!buf.contains(&0) && std::str::from_utf8(buf).is_ok())
 }
 
+fn terminal_supports_color() -> bool {
+    if !std::io::stdout().is_terminal() {
+        return false;
+    }
+
+    if std::env::var_os("NO_COLOR").is_some() {
+        return false;
+    }
+
+    if std::env::var("TERM").is_ok_and(|term| term == "dumb") {
+        return false;
+    }
+
+    let colorterm = std::env::var("COLORTERM")
+        .unwrap_or_default()
+        .to_lowercase();
+    if colorterm == "truecolor" || colorterm == "24bit" {
+        return true;
+    }
+
+    let term = std::env::var("TERM").unwrap_or_default().to_lowercase();
+    term.contains("256color")
+}
+
 #[tokio::main]
 async fn main() -> io::Result<()> {
     let args = Args::parse();
@@ -376,6 +443,7 @@ async fn main() -> io::Result<()> {
             theme: args.theme.clone(),
             list_themes: args.list_themes,
             no_abbrev: args.no_abbrev,
+            no_color: args.no_color,
             pattern: args.pattern.clone(),
         })
         .unwrap();
@@ -437,6 +505,7 @@ async fn main() -> io::Result<()> {
 
     let mut set = JoinSet::new();
     let max_concurrent = std::thread::available_parallelism()?.get();
+    let no_color = args.no_color || !terminal_supports_color();
 
     for dir_path in dir_paths {
         let regex = Arc::clone(&regex);
@@ -448,9 +517,17 @@ async fn main() -> io::Result<()> {
             let inner = res.map_err(io::Error::other)?;
             inner?;
         }
-        set.spawn(
-            async move { search_dir(dir_path, regex, theme, stdout_lock, args.no_abbrev).await },
-        );
+        set.spawn(async move {
+            search_dir(
+                dir_path,
+                regex,
+                theme,
+                stdout_lock,
+                args.no_abbrev,
+                no_color,
+            )
+            .await
+        });
     }
 
     while let Some(res) = set.join_next().await {
