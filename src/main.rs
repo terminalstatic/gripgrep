@@ -51,7 +51,7 @@ fn read_match_file(path: &Path, pattern: &Regex, theme: &Arc<Theme>) -> io::Resu
 
     let mut filename_show = true;
     let mut matched_lines: Vec<String> = Vec::new();
-    let mut indexes_lines: Vec<String> = Vec::new();
+    let mut indexes_lines: Vec<(String, usize)> = Vec::new();
 
     for (line_number, line) in contents.lines().enumerate() {
         let mut matches = pattern.find_iter(line).peekable();
@@ -60,6 +60,7 @@ fn read_match_file(path: &Path, pattern: &Regex, theme: &Arc<Theme>) -> io::Resu
         }
 
         let mut indexes = String::new();
+        let mut indexes_len = 0;
         let mut matched = String::new();
         let mut last = 0;
         let mut prefix_show = true;
@@ -82,8 +83,10 @@ fn read_match_file(path: &Path, pattern: &Regex, theme: &Arc<Theme>) -> io::Resu
                     line_number + 1,
                     RESET
                 ));
+                indexes_len += (line_number + 1).to_string().len() + 1;
             });
             indexes.push_str(&format!("\x1b[{}m{}{}:", theme.pos, m.start(), RESET));
+            indexes_len += m.start().to_string().len() + 1;
             matched.push_str(&format!(
                 "\x1b[{}m{}{}",
                 theme.text,
@@ -100,7 +103,7 @@ fn read_match_file(path: &Path, pattern: &Regex, theme: &Arc<Theme>) -> io::Resu
             matched.push_str(&formatted);
             last = m.end();
         }
-        indexes_lines.push(indexes);
+        indexes_lines.push((indexes, indexes_len));
         matched_lines.push(format!(
             "{}\x1b[{}m{}{}",
             &matched,
@@ -110,12 +113,11 @@ fn read_match_file(path: &Path, pattern: &Regex, theme: &Arc<Theme>) -> io::Resu
         ));
     }
 
-    let longest_index = indexes_lines.iter().max_by_key(|i| i.len());
+    let longest_index = indexes_lines.iter().map(|(_, len)| *len).max();
 
-    let max_len = longest_index.map(|i| i.len()).unwrap_or(0);
+    let max_len = longest_index.unwrap_or(0);
 
-    for (index_line, matched_line) in indexes_lines.iter().zip(matched_lines.iter()) {
-        let index_len = index_line.len();
+    for ((index_line, index_len), matched_line) in indexes_lines.iter().zip(matched_lines.iter()) {
         let len_diff = (max_len + 1) - index_len;
         //println!("{}-{}-{}", max_len, index_len, len_diff);
 
@@ -188,9 +190,7 @@ fn is_text(path: &Path) -> io::Result<bool> {
 
 #[tokio::main]
 async fn main() -> io::Result<()> {
-    let mut args = Args::parse();
-
-    let mut colors = String::new();
+    let args = Args::parse();
 
     PARSED_ARGS
         .set(Args {
@@ -199,7 +199,6 @@ async fn main() -> io::Result<()> {
         })
         .unwrap();
 
-    let colors_arg = PARSED_ARGS.get().unwrap().colors.clone();
     let pattern_arg = PARSED_ARGS.get().unwrap().pattern.clone();
 
     let pattern =
