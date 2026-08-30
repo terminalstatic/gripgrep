@@ -22,8 +22,6 @@ macro_rules! once {
     };
 }
 const DEFAULT_COLORS: &str = "38;5;75:38;5;009:38;5;141:38;5;208:38;5;15";
-const RESET: &str = "\x1b[0m";
-
 const THEMES: &[(&str, &str)] = &[
     (
         "tokyo night",
@@ -66,6 +64,8 @@ const THEMES: &[(&str, &str)] = &[
     ("white", "38;5;21:38;5;160:38;5;93:38;5;202:38;5;16"),
 ];
 
+const RESET: &str = "\x1b[0m";
+
 #[derive(Parser, Debug)]
 #[command(version, about = "A grep like tool")]
 struct Args {
@@ -78,11 +78,11 @@ struct Args {
     theme: Option<String>,
 
     // List available named themes
-    #[arg(long)]
-    themes_list: bool,
+    #[arg(long = "themes-list")]
+    list_themes: bool,
 
     // The pattern to match
-    #[arg(required_unless_present = "themes_list")]
+    #[arg(required_unless_present = "list_themes")]
     pattern: Option<String>,
 }
 
@@ -97,14 +97,14 @@ struct Theme {
 
 pub(crate) static PARSED_ARGS: OnceLock<Args> = OnceLock::new();
 
-fn theme_colors(name: &str) -> Option<&'static str> {
+fn theme_colors_for(name: &str) -> Option<&'static str> {
     THEMES
         .iter()
         .find(|(theme_name, _)| theme_name.eq_ignore_ascii_case(name.trim()))
         .map(|(_, colors)| *colors)
 }
 
-fn theme_list() -> String {
+fn formatted_theme_list() -> String {
     THEMES
         .iter()
         .map(|(theme_name, _)| format!("  - {theme_name}"))
@@ -112,13 +112,13 @@ fn theme_list() -> String {
         .join("\n")
 }
 
-fn read_match_file(path: &Path, pattern: &Regex, theme: &Arc<Theme>) -> io::Result<String> {
+fn read_match_file(file_path: &Path, pattern: &Regex, theme: &Arc<Theme>) -> io::Result<String> {
     let mut result = String::new();
-    let contents = fs::read_to_string(path)?;
+    let contents = fs::read_to_string(file_path)?;
 
-    let mut filename_show = true;
+    let mut show_filename = true;
     let mut matched_lines: Vec<String> = Vec::new();
-    let mut indexes_lines: Vec<(String, usize)> = Vec::new();
+    let mut index_prefix_lines: Vec<(String, usize)> = Vec::new();
 
     for (line_number, line) in contents.lines().enumerate() {
         let mut matches = pattern.find_iter(line).peekable();
@@ -126,70 +126,71 @@ fn read_match_file(path: &Path, pattern: &Regex, theme: &Arc<Theme>) -> io::Resu
             continue;
         }
 
-        let mut indexes = String::new();
-        let mut indexes_len = 0;
-        let mut matched = String::new();
+        let mut index_prefix = String::new();
+        let mut index_prefix_len = 0;
+        let mut line_output = String::new();
         let mut last = 0;
-        let mut prefix_show = true;
+        let mut show_prefix = true;
 
-        once!(filename_show, {
+        once!(show_filename, {
             result.push_str(&format!(
                 "{}{}{}\n",
                 format!("\x1b[{}m", theme.path),
-                path.to_string_lossy(),
+                file_path.to_string_lossy(),
                 RESET
             ));
         });
 
         for m in matches {
             //print! print!
-            once!(prefix_show, {
-                indexes.push_str(&format!(
+            once!(show_prefix, {
+                index_prefix.push_str(&format!(
                     "\x1b[{}m{}{}:",
                     theme.line,
                     line_number + 1,
                     RESET
                 ));
-                indexes_len += (line_number + 1).to_string().len() + 1;
+                index_prefix_len += (line_number + 1).to_string().len() + 1;
             });
-            indexes.push_str(&format!("\x1b[{}m{}{}:", theme.pos, m.start(), RESET));
-            indexes_len += m.start().to_string().len() + 1;
-            matched.push_str(&format!(
+            index_prefix.push_str(&format!("\x1b[{}m{}{}:", theme.pos, m.start(), RESET));
+            index_prefix_len += m.start().to_string().len() + 1;
+            line_output.push_str(&format!(
                 "\x1b[{}m{}{}",
                 theme.text,
                 &line[last..m.start()],
                 RESET
             ));
 
-            let formatted = format!(
+            let formatted_match = format!(
                 "{}{}{}",
                 format!("\x1b[{}m", theme.matched),
                 m.as_str(),
                 RESET
             );
-            matched.push_str(&formatted);
+            line_output.push_str(&formatted_match);
             last = m.end();
         }
-        indexes_lines.push((indexes, indexes_len));
+        index_prefix_lines.push((index_prefix, index_prefix_len));
         matched_lines.push(format!(
             "{}\x1b[{}m{}{}",
-            &matched,
+            &line_output,
             theme.text,
             &line[last..],
             RESET
         ));
     }
 
-    let longest_index = indexes_lines.iter().map(|(_, len)| *len).max();
+    let longest_index_prefix_len = index_prefix_lines.iter().map(|(_, len)| *len).max();
 
-    let max_len = longest_index.unwrap_or(0);
+    let max_index_prefix_len = longest_index_prefix_len.unwrap_or(0);
 
-    for ((index_line, index_len), matched_line) in indexes_lines.iter().zip(matched_lines.iter()) {
-        let len_diff = (max_len + 1) - index_len;
-        //println!("{}-{}-{}", max_len, index_len, len_diff);
+    for ((index_prefix, index_prefix_len), matched_line) in
+        index_prefix_lines.iter().zip(matched_lines.iter())
+    {
+        let padding_len = (max_index_prefix_len + 1) - index_prefix_len;
 
-        result.push_str(index_line);
-        result.push_str(&" ".repeat(len_diff));
+        result.push_str(index_prefix);
+        result.push_str(&" ".repeat(padding_len));
         result.push_str(matched_line);
         result.push('\n');
     }
@@ -197,35 +198,37 @@ fn read_match_file(path: &Path, pattern: &Regex, theme: &Arc<Theme>) -> io::Resu
     Ok(result)
 }
 
-fn collect_dirs(root: &Path) -> io::Result<Vec<PathBuf>> {
-    let mut dirs = Vec::new();
+fn collect_dirs(root_dir: &Path) -> io::Result<Vec<PathBuf>> {
+    let mut dir_paths = Vec::new();
 
-    for entry in fs::read_dir(root)? {
+    for entry in fs::read_dir(root_dir)? {
         let entry = entry?;
-        let path = entry.path();
+        let entry_path = entry.path();
 
-        if path.is_dir() {
-            dirs.push(path.clone());
-            dirs.extend(collect_dirs(&path)?);
+        if entry_path.is_dir() {
+            dir_paths.push(entry_path.clone());
+            dir_paths.extend(collect_dirs(&entry_path)?);
         }
     }
 
-    Ok(dirs)
+    Ok(dir_paths)
 }
 
 async fn search_dir(
-    path: PathBuf,
+    dir_path: PathBuf,
     pattern: Arc<Regex>,
     theme: Arc<Theme>,
     stdout_lock: Arc<Mutex<()>>,
 ) -> io::Result<()> {
-    let mut entries = async_fs::read_dir(path).await?;
+    let mut entries = async_fs::read_dir(dir_path).await?;
 
     while let Some(entry) = entries.next_entry().await? {
         let file_type = entry.file_type().await?;
-        if file_type.is_file() && is_text(&entry.path())? {
+        let entry_path = entry.path();
+
+        if file_type.is_file() && is_text(&entry_path)? {
             //println!("File: {:?}", entry.file_name());
-            let output = read_match_file(&entry.path(), &pattern, &theme)?;
+            let output = read_match_file(&entry_path, &pattern, &theme)?;
 
             if !output.is_empty() {
                 let _guard = stdout_lock.lock().await;
@@ -239,14 +242,14 @@ async fn search_dir(
 
 #[allow(dead_code)]
 #[cfg(debug_assertions)]
-fn debug_print_dirs(dirs: &[PathBuf]) {
-    for dir in dirs {
-        println!("Directory: {}", dir.display());
+fn debug_print_dirs(dir_paths: &[PathBuf]) {
+    for dir_path in dir_paths {
+        println!("Directory: {}", dir_path.display());
     }
 }
 
-fn is_text(path: &Path) -> io::Result<bool> {
-    let mut file = File::open(path)?;
+fn is_text(file_path: &Path) -> io::Result<bool> {
+    let mut file = File::open(file_path)?;
     let mut buf = [0u8; 8192];
 
     let n = file.read(&mut buf)?;
@@ -263,12 +266,12 @@ async fn main() -> io::Result<()> {
         .set(Args {
             colors: args.colors.clone(),
             theme: args.theme.clone(),
-            themes_list: args.themes_list,
+            list_themes: args.list_themes,
             pattern: args.pattern.clone(),
         })
         .unwrap();
 
-    if args.themes_list {
+    if args.list_themes {
         for (theme_name, _) in THEMES {
             println!("{theme_name}");
         }
@@ -276,10 +279,10 @@ async fn main() -> io::Result<()> {
         return Ok(());
     }
 
-    let pattern_arg = PARSED_ARGS.get().unwrap().pattern.clone().unwrap();
+    let pattern_text = PARSED_ARGS.get().unwrap().pattern.clone().unwrap();
 
-    let pattern =
-        Regex::new(&pattern_arg).map_err(|err| io::Error::new(io::ErrorKind::InvalidInput, err))?;
+    let pattern = Regex::new(&pattern_text)
+        .map_err(|err| io::Error::new(io::ErrorKind::InvalidInput, err))?;
     if pattern.is_match("") {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
@@ -287,37 +290,37 @@ async fn main() -> io::Result<()> {
         ));
     }
 
-    let mut dirs = vec![PathBuf::from(".")];
-    dirs.extend(collect_dirs(Path::new("."))?);
+    let mut dir_paths = vec![PathBuf::from(".")];
+    dir_paths.extend(collect_dirs(Path::new("."))?);
     //#[cfg(debug_assertions)]
-    //debug_print_dirs(&dirs);
+    //debug_print_dirs(&dir_paths);
 
     let colors = match (args.colors.clone(), args.theme.as_deref()) {
         (Some(colors), _) => colors,
-        (None, Some(theme)) => match theme_colors(theme) {
+        (None, Some(theme)) => match theme_colors_for(theme) {
             Some(colors) => colors.to_string(),
             None => {
                 eprintln!("Unknown theme: {theme}");
-                eprintln!("\nAvailable themes:\n{}", theme_list());
+                eprintln!("\nAvailable themes:\n{}", formatted_theme_list());
                 process::exit(2);
             }
         },
         (None, None) => DEFAULT_COLORS.to_string(),
     };
 
-    let default_colors_vec: Vec<&str> = DEFAULT_COLORS.split(':').collect();
-    let mut colors_vec: Vec<&str> = colors.split(':').collect();
+    let default_color_parts: Vec<&str> = DEFAULT_COLORS.split(':').collect();
+    let mut color_parts: Vec<&str> = colors.split(':').collect();
 
-    for i in (colors_vec.len() - 1)..5 {
-        colors_vec.push(default_colors_vec[i]);
+    for i in (color_parts.len() - 1)..5 {
+        color_parts.push(default_color_parts[i]);
     }
 
     let theme = Arc::new(Theme {
-        path: colors_vec[0].to_string(),
-        line: colors_vec[1].to_string(),
-        pos: colors_vec[2].to_string(),
-        matched: colors_vec[3].to_string(),
-        text: colors_vec[4].to_string(),
+        path: color_parts[0].to_string(),
+        line: color_parts[1].to_string(),
+        pos: color_parts[2].to_string(),
+        matched: color_parts[3].to_string(),
+        text: color_parts[4].to_string(),
     });
 
     let regex = Arc::new(pattern);
@@ -326,7 +329,7 @@ async fn main() -> io::Result<()> {
     let mut set = JoinSet::new();
     let max_concurrent = std::thread::available_parallelism()?.get();
 
-    for dir in dirs {
+    for dir_path in dir_paths {
         let regex = Arc::clone(&regex);
         let theme = Arc::clone(&theme);
         let stdout_lock = Arc::clone(&stdout_lock);
@@ -336,7 +339,7 @@ async fn main() -> io::Result<()> {
             let inner = res.map_err(io::Error::other)?;
             inner?;
         }
-        set.spawn(async move { search_dir(dir, regex, theme, stdout_lock).await });
+        set.spawn(async move { search_dir(dir_path, regex, theme, stdout_lock).await });
     }
 
     while let Some(res) = set.join_next().await {
