@@ -5,7 +5,7 @@ use std::fs::File;
 use std::io;
 use std::io::IsTerminal;
 use std::io::Read;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process;
 use std::sync::Arc;
 use tokio::sync::Mutex;
@@ -289,6 +289,9 @@ struct Args {
     // The pattern to match
     #[arg(required_unless_present = "list_themes")]
     pattern: Option<String>,
+
+    // File or directory to search
+    search_path: Option<PathBuf>,
 }
 
 #[derive(Debug)]
@@ -600,8 +603,8 @@ fn read_match_file(
     Ok(result)
 }
 
-fn file_walker(respect_ignore: bool) -> ignore::Walk {
-    let mut builder = WalkBuilder::new(".");
+fn file_walker(search_path: &Path, respect_ignore: bool) -> ignore::Walk {
+    let mut builder = WalkBuilder::new(search_path);
     builder
         .standard_filters(false)
         .hidden(false)
@@ -704,12 +707,13 @@ async fn main() -> io::Result<()> {
 
     let regex = Arc::new(pattern);
     let stdout_lock = Arc::new(Mutex::new(()));
+    let search_path = args.search_path.as_deref().unwrap_or(Path::new("."));
 
     let mut set = JoinSet::new();
     let max_concurrent = std::thread::available_parallelism()?.get();
     let no_color = args.no_color || !terminal_supports_color();
 
-    for entry in file_walker(args.respect_ignore) {
+    for entry in file_walker(search_path, args.respect_ignore) {
         let entry = entry.map_err(io::Error::other)?;
         if !entry
             .file_type()

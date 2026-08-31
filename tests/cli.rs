@@ -119,6 +119,30 @@ fn searches_nested_directories() {
 }
 
 #[test]
+fn searches_explicit_directory() {
+    let fixture = Fixture::new("explicit-directory");
+    fixture.write("outside.txt", "needle outside\n");
+    fixture.write("nested/deep.txt", "needle inside\n");
+
+    let output = fixture.run(&["--no-color", "needle", "nested"]);
+
+    assert!(output.status.success(), "stderr: {}", stderr(&output));
+    assert_eq!(stdout(&output), "nested/deep.txt\n1:1: needle inside\n");
+}
+
+#[test]
+fn searches_explicit_file() {
+    let fixture = Fixture::new("explicit-file");
+    fixture.write("first.txt", "needle first\n");
+    fixture.write("second.txt", "needle second\n");
+
+    let output = fixture.run(&["--no-color", "needle", "second.txt"]);
+
+    assert!(output.status.success(), "stderr: {}", stderr(&output));
+    assert_eq!(stdout(&output), "second.txt\n1:1: needle second\n");
+}
+
+#[test]
 fn searches_gitignored_files_by_default() {
     let fixture = Fixture::new("gitignore-default");
     fixture.write(".gitignore", "ignored.txt\n");

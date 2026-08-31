@@ -39,10 +39,12 @@ cargo run -- "needle"
 ## Usage
 
 ```sh
-grgr [OPTIONS] [PATTERN]
+grgr [OPTIONS] [PATTERN] [SEARCH_PATH]
 ```
 
 `PATTERN` is a regular expression.
+`SEARCH_PATH` is an optional file or directory to search. When omitted, `grgr`
+searches the current directory.
 
 Basic search from the current directory:
 
@@ -54,6 +56,18 @@ Search with a regular expression:
 
 ```sh
 grgr "fn [a-z_]+"
+```
+
+Search within a specific directory:
+
+```sh
+grgr "TODO" src
+```
+
+Search a single file:
+
+```sh
+grgr "TODO" src/main.rs
 ```
 
 Disable color output:
