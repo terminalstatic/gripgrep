@@ -3,9 +3,9 @@
 `gripgrep` is a small, themeable grep-like search tool written in Rust. The CLI
 binary is `grgr`.
 
-It recursively searches from the current directory (mildly using tokio), prints
-matching file paths, line numbers, match positions, and highlighted matching text
-when color output is supported by the terminal.
+It recursively searches from the current directory, prints matching file paths,
+line numbers, match positions, and highlighted matching text when color output is
+supported by the terminal.
 
 I'm doing a major rewrite of an Elixir project in Rust, and this is my "get used
 to Rust again" project. There's also some ricing involved in regards to my motivation for this tool, plus a bit of Omarchy
@@ -67,6 +67,16 @@ Print full long lines instead of abbreviated matches:
 ```sh
 grgr --no-abbrev "needle"
 ```
+
+Respect local ignore files while searching:
+
+```sh
+grgr --respect-ignore "needle"
+```
+
+By default, `grgr` searches files even when they are matched by `.ignore` or
+`.gitignore`. `--respect-ignore` opts in to those project-local ignore files.
+Global git ignores and `.git/info/exclude` are not used.
 
 List built-in themes:
 

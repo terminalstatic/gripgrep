@@ -1,15 +1,13 @@
 use clap::Parser;
+use ignore::WalkBuilder;
 use regex::Regex;
-use std::fs;
 use std::fs::File;
 use std::io;
 use std::io::IsTerminal;
 use std::io::Read;
 use std::path::Path;
-use std::path::PathBuf;
 use std::process;
 use std::sync::Arc;
-use tokio::fs as async_fs;
 use tokio::sync::Mutex;
 use tokio::task::JoinSet;
 
@@ -283,6 +281,10 @@ struct Args {
     // Disable ANSI color output
     #[arg(long = "no-color")]
     no_color: bool,
+
+    // Respect .ignore and .gitignore files while walking directories
+    #[arg(long = "respect-ignore")]
+    respect_ignore: bool,
 
     // The pattern to match
     #[arg(required_unless_present = "list_themes")]
@@ -598,51 +600,33 @@ fn read_match_file(
     Ok(result)
 }
 
-fn collect_dirs(root_dir: &Path) -> io::Result<Vec<PathBuf>> {
-    let mut dir_paths = Vec::new();
+fn file_walker(respect_ignore: bool) -> ignore::Walk {
+    let mut builder = WalkBuilder::new(".");
+    builder
+        .standard_filters(false)
+        .hidden(false)
+        .ignore(respect_ignore)
+        .git_ignore(respect_ignore)
+        .git_global(false)
+        .git_exclude(false)
+        .require_git(false)
+        .parents(false);
 
-    for entry in fs::read_dir(root_dir)? {
-        let entry = entry?;
-        let entry_path = entry.path();
-
-        if entry_path.is_dir() {
-            dir_paths.push(entry_path.clone());
-            dir_paths.extend(collect_dirs(&entry_path)?);
-        }
-    }
-
-    Ok(dir_paths)
+    builder.build()
 }
 
-async fn search_dir(
-    dir_path: PathBuf,
-    pattern: Arc<Regex>,
-    theme: Arc<Theme>,
-    stdout_lock: Arc<Mutex<()>>,
-    no_abbrev: bool,
-    no_color: bool,
+async fn join_search_task(
+    set: &mut JoinSet<io::Result<String>>,
+    stdout_lock: &Arc<Mutex<()>>,
 ) -> io::Result<()> {
-    let mut entries = async_fs::read_dir(dir_path).await?;
+    let Some(res) = set.join_next().await else {
+        return Ok(());
+    };
+    let output = res.map_err(io::Error::other)??;
 
-    while let Some(entry) = entries.next_entry().await? {
-        let file_type = entry.file_type().await?;
-        let entry_path = entry.path();
-
-        if file_type.is_file() {
-            let pattern = Arc::clone(&pattern);
-            let theme = Arc::clone(&theme);
-
-            let output = tokio::task::spawn_blocking(move || -> io::Result<String> {
-                read_match_file(&entry_path, &pattern, &theme, no_abbrev, no_color)
-            })
-            .await
-            .map_err(io::Error::other)??;
-
-            if !output.is_empty() {
-                let _guard = stdout_lock.lock().await;
-                print!("{output}");
-            }
-        }
+    if !output.is_empty() {
+        let _guard = stdout_lock.lock().await;
+        print!("{output}");
     }
 
     Ok(())
@@ -703,9 +687,6 @@ async fn main() -> io::Result<()> {
         ));
     }
 
-    let mut dir_paths = vec![PathBuf::from(".")];
-    dir_paths.extend(collect_dirs(Path::new("."))?);
-
     let theme = match (args.colors.as_deref(), args.theme.as_deref()) {
         (Some(colors), _) => theme_from_custom_colors(colors),
         (None, Some(theme)) => match theme_for_name(theme) {
@@ -728,32 +709,30 @@ async fn main() -> io::Result<()> {
     let max_concurrent = std::thread::available_parallelism()?.get();
     let no_color = args.no_color || !terminal_supports_color();
 
-    for dir_path in dir_paths {
+    for entry in file_walker(args.respect_ignore) {
+        let entry = entry.map_err(io::Error::other)?;
+        if !entry
+            .file_type()
+            .is_some_and(|file_type| file_type.is_file())
+        {
+            continue;
+        }
+
+        let entry_path = entry.path().to_path_buf();
         let regex = Arc::clone(&regex);
         let theme = Arc::clone(&theme);
-        let stdout_lock = Arc::clone(&stdout_lock);
 
         if set.len() >= max_concurrent {
-            let res = set.join_next().await.expect("JoinSet unexpectedly empty");
-            let inner = res.map_err(io::Error::other)?;
-            inner?;
+            join_search_task(&mut set, &stdout_lock).await?;
         }
-        set.spawn(async move {
-            search_dir(
-                dir_path,
-                regex,
-                theme,
-                stdout_lock,
-                args.no_abbrev,
-                no_color,
-            )
-            .await
+
+        set.spawn_blocking(move || {
+            read_match_file(&entry_path, &regex, &theme, args.no_abbrev, no_color)
         });
     }
 
-    while let Some(res) = set.join_next().await {
-        let inner = res.map_err(io::Error::other)?;
-        inner?;
+    while !set.is_empty() {
+        join_search_task(&mut set, &stdout_lock).await?;
     }
 
     Ok(())

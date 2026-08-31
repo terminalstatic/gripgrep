@@ -119,6 +119,53 @@ fn searches_nested_directories() {
 }
 
 #[test]
+fn searches_gitignored_files_by_default() {
+    let fixture = Fixture::new("gitignore-default");
+    fixture.write(".gitignore", "ignored.txt\n");
+    fixture.write("ignored.txt", "needle inside\n");
+
+    let output = fixture.run(&["--no-color", "needle"]);
+
+    assert!(output.status.success(), "stderr: {}", stderr(&output));
+    assert_eq!(stdout(&output), "./ignored.txt\n1:1: needle inside\n");
+}
+
+#[test]
+fn respect_ignore_skips_gitignored_files() {
+    let fixture = Fixture::new("respect-gitignore");
+    fixture.write(".gitignore", "ignored.txt\n");
+    fixture.write("ignored.txt", "needle inside\n");
+
+    let output = fixture.run(&["--no-color", "--respect-ignore", "needle"]);
+
+    assert!(output.status.success(), "stderr: {}", stderr(&output));
+    assert_eq!(stdout(&output), "");
+}
+
+#[test]
+fn respect_ignore_skips_dot_ignore_files() {
+    let fixture = Fixture::new("respect-dot-ignore");
+    fixture.write(".ignore", "ignored.txt\n");
+    fixture.write("ignored.txt", "needle inside\n");
+
+    let output = fixture.run(&["--no-color", "--respect-ignore", "needle"]);
+
+    assert!(output.status.success(), "stderr: {}", stderr(&output));
+    assert_eq!(stdout(&output), "");
+}
+
+#[test]
+fn searches_hidden_files_by_default() {
+    let fixture = Fixture::new("hidden-default");
+    fixture.write(".hidden.txt", "needle inside\n");
+
+    let output = fixture.run(&["--no-color", "needle"]);
+
+    assert!(output.status.success(), "stderr: {}", stderr(&output));
+    assert_eq!(stdout(&output), "./.hidden.txt\n1:1: needle inside\n");
+}
+
+#[test]
 fn abbreviates_long_matched_lines_by_default() {
     let fixture = Fixture::new("abbrev");
     let long_line = format!("{}needle{}", "x".repeat(300), "y".repeat(300));
