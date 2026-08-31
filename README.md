@@ -3,7 +3,7 @@
 `gripgrep` is a small, themeable grep-like search tool written in Rust. The CLI
 binary is `grgr`.
 
-It recursively searches from the current directory (mildly using Tokio), prints
+It recursively searches from the current directory (mildly using tokio), prints
 matching file paths, line numbers, match positions, and highlighted matching text
 when color output is supported by the terminal.
 

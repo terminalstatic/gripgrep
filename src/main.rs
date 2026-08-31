@@ -438,14 +438,6 @@ async fn search_dir(
     Ok(())
 }
 
-#[allow(dead_code)]
-#[cfg(debug_assertions)]
-fn debug_print_dirs(dir_paths: &[PathBuf]) {
-    for dir_path in dir_paths {
-        println!("Directory: {}", dir_path.display());
-    }
-}
-
 fn terminal_supports_color_for_env(
     stdout_is_terminal: bool,
     no_color_env: bool,
@@ -625,8 +617,6 @@ async fn main() -> io::Result<()> {
 
     let mut dir_paths = vec![PathBuf::from(".")];
     dir_paths.extend(collect_dirs(Path::new("."))?);
-    //#[cfg(debug_assertions)]
-    //debug_print_dirs(&dir_paths);
 
     let colors = match (args.colors.clone(), args.theme.as_deref()) {
         (Some(colors), _) => colors,
