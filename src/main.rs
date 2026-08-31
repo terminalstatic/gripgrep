@@ -21,47 +21,239 @@ macro_rules! once {
         }
     };
 }
-const DEFAULT_COLORS: &str = "38;5;75:38;5;009:38;5;141:38;5;214:38;5;15";
-const THEMES: &[(&str, &str)] = &[
-    (
-        "tokyo night",
-        "38;5;111:38;5;203:38;5;176:38;5;220:38;5;189",
-    ),
-    ("catppuccin", "38;5;147:38;5;216:38;5;183:38;5;222:38;5;189"),
-    ("ethereal", "38;5;159:38;5;219:38;5;177:38;5;228:38;5;195"),
-    ("osaka jade", "38;5;115:38;5;150:38;5;108:38;5;120:38;5;194"),
-    ("kanagawa", "38;5;110:38;5;203:38;5;179:38;5;216:38;5;187"),
-    ("nord", "38;5;110:38;5;109:38;5;117:38;5;81:38;5;188"),
-    ("miasma", "38;5;101:38;5;143:38;5;100:38;5;184:38;5;230"),
-    ("hackerman", "38;5;46:38;5;40:38;5;82:38;5;46:38;5;250"),
-    ("everforest", "38;5;108:38;5;214:38;5;142:38;5;208:38;5;230"),
-    ("gruvbox", "38;5;214:38;5;167:38;5;142:38;5;208:38;5;230"),
-    ("retro 82", "38;5;213:38;5;51:38;5;226:38;5;201:38;5;231"),
-    ("ristretto", "38;5;180:38;5;173:38;5;137:38;5;209:38;5;223"),
-    ("lumon", "38;5;239:38;5;244:38;5;248:38;5;160:38;5;235"),
-    (
-        "matte black",
-        "38;5;250:38;5;244:38;5;240:38;5;255:38;5;248",
-    ),
-    ("vantablack", "38;5;238:38;5;242:38;5;240:38;5;255:38;5;250"),
-    ("solitude", "38;5;109:38;5;146:38;5;103:38;5;117:38;5;188"),
-    (
-        "last horizon",
-        "38;5;68:38;5;173:38;5;103:38;5;208:38;5;187",
-    ),
-    (
-        "flexoki light",
-        "38;5;24:38;5;130:38;5;95:38;5;160:38;5;235",
-    ),
-    (
-        "rose pine dawn",
-        "38;5;61:38;5;168:38;5;139:38;5;166:38;5;237",
-    ),
-    (
-        "catppuccin latte",
-        "38;5;105:38;5;202:38;5;134:38;5;166:38;5;238",
-    ),
-    ("white", "38;5;21:38;5;160:38;5;93:38;5;202:38;5;16"),
+#[derive(Clone, Copy, Debug)]
+struct StaticTheme {
+    path: &'static str,
+    line: &'static str,
+    pos: &'static str,
+    matched: &'static str,
+    text: &'static str,
+}
+
+struct NamedTheme {
+    name: &'static str,
+    theme: StaticTheme,
+}
+
+const DEFAULT_THEME: StaticTheme = StaticTheme {
+    path: "38;5;75",
+    line: "38;5;009",
+    pos: "38;5;141",
+    matched: "38;5;214",
+    text: "38;5;15",
+};
+
+const THEMES: &[NamedTheme] = &[
+    NamedTheme {
+        name: "tokyo night",
+        theme: StaticTheme {
+            path: "38;5;111",
+            line: "38;5;203",
+            pos: "38;5;176",
+            matched: "38;5;220",
+            text: "38;5;189",
+        },
+    },
+    NamedTheme {
+        name: "catppuccin",
+        theme: StaticTheme {
+            path: "38;5;147",
+            line: "38;5;216",
+            pos: "38;5;183",
+            matched: "38;5;222",
+            text: "38;5;189",
+        },
+    },
+    NamedTheme {
+        name: "ethereal",
+        theme: StaticTheme {
+            path: "38;5;159",
+            line: "38;5;219",
+            pos: "38;5;177",
+            matched: "38;5;228",
+            text: "38;5;195",
+        },
+    },
+    NamedTheme {
+        name: "osaka jade",
+        theme: StaticTheme {
+            path: "38;5;115",
+            line: "38;5;150",
+            pos: "38;5;108",
+            matched: "38;5;120",
+            text: "38;5;194",
+        },
+    },
+    NamedTheme {
+        name: "kanagawa",
+        theme: StaticTheme {
+            path: "38;5;110",
+            line: "38;5;203",
+            pos: "38;5;179",
+            matched: "38;5;216",
+            text: "38;5;187",
+        },
+    },
+    NamedTheme {
+        name: "nord",
+        theme: StaticTheme {
+            path: "38;5;110",
+            line: "38;5;109",
+            pos: "38;5;117",
+            matched: "38;5;81",
+            text: "38;5;188",
+        },
+    },
+    NamedTheme {
+        name: "miasma",
+        theme: StaticTheme {
+            path: "38;5;101",
+            line: "38;5;143",
+            pos: "38;5;100",
+            matched: "38;5;184",
+            text: "38;5;230",
+        },
+    },
+    NamedTheme {
+        name: "hackerman",
+        theme: StaticTheme {
+            path: "38;5;46",
+            line: "38;5;40",
+            pos: "38;5;82",
+            matched: "38;5;46",
+            text: "38;5;250",
+        },
+    },
+    NamedTheme {
+        name: "everforest",
+        theme: StaticTheme {
+            path: "38;5;108",
+            line: "38;5;214",
+            pos: "38;5;142",
+            matched: "38;5;208",
+            text: "38;5;230",
+        },
+    },
+    NamedTheme {
+        name: "gruvbox",
+        theme: StaticTheme {
+            path: "38;5;214",
+            line: "38;5;167",
+            pos: "38;5;142",
+            matched: "38;5;208",
+            text: "38;5;230",
+        },
+    },
+    NamedTheme {
+        name: "retro 82",
+        theme: StaticTheme {
+            path: "38;5;213",
+            line: "38;5;51",
+            pos: "38;5;226",
+            matched: "38;5;201",
+            text: "38;5;231",
+        },
+    },
+    NamedTheme {
+        name: "ristretto",
+        theme: StaticTheme {
+            path: "38;5;180",
+            line: "38;5;173",
+            pos: "38;5;137",
+            matched: "38;5;209",
+            text: "38;5;223",
+        },
+    },
+    NamedTheme {
+        name: "lumon",
+        theme: StaticTheme {
+            path: "38;5;239",
+            line: "38;5;244",
+            pos: "38;5;248",
+            matched: "38;5;160",
+            text: "38;5;235",
+        },
+    },
+    NamedTheme {
+        name: "matte black",
+        theme: StaticTheme {
+            path: "38;5;250",
+            line: "38;5;244",
+            pos: "38;5;240",
+            matched: "38;5;255",
+            text: "38;5;248",
+        },
+    },
+    NamedTheme {
+        name: "vantablack",
+        theme: StaticTheme {
+            path: "38;5;238",
+            line: "38;5;242",
+            pos: "38;5;240",
+            matched: "38;5;255",
+            text: "38;5;250",
+        },
+    },
+    NamedTheme {
+        name: "solitude",
+        theme: StaticTheme {
+            path: "38;5;109",
+            line: "38;5;146",
+            pos: "38;5;103",
+            matched: "38;5;117",
+            text: "38;5;188",
+        },
+    },
+    NamedTheme {
+        name: "last horizon",
+        theme: StaticTheme {
+            path: "38;5;68",
+            line: "38;5;173",
+            pos: "38;5;103",
+            matched: "38;5;208",
+            text: "38;5;187",
+        },
+    },
+    NamedTheme {
+        name: "flexoki light",
+        theme: StaticTheme {
+            path: "38;5;24",
+            line: "38;5;130",
+            pos: "38;5;95",
+            matched: "38;5;160",
+            text: "38;5;235",
+        },
+    },
+    NamedTheme {
+        name: "rose pine dawn",
+        theme: StaticTheme {
+            path: "38;5;61",
+            line: "38;5;168",
+            pos: "38;5;139",
+            matched: "38;5;166",
+            text: "38;5;237",
+        },
+    },
+    NamedTheme {
+        name: "catppuccin latte",
+        theme: StaticTheme {
+            path: "38;5;105",
+            line: "38;5;202",
+            pos: "38;5;134",
+            matched: "38;5;166",
+            text: "38;5;238",
+        },
+    },
+    NamedTheme {
+        name: "white",
+        theme: StaticTheme {
+            path: "38;5;21",
+            line: "38;5;160",
+            pos: "38;5;93",
+            matched: "38;5;202",
+            text: "38;5;16",
+        },
+    },
 ];
 
 const RESET: &str = "\x1b[0m";
@@ -106,23 +298,41 @@ struct Theme {
     text: String,
 }
 
-fn theme_colors_for(name: &str) -> Option<&'static str> {
+fn theme_for_name(name: &str) -> Option<Theme> {
     THEMES
         .iter()
-        .find(|(theme_name, _)| theme_name.eq_ignore_ascii_case(name.trim()))
-        .map(|(_, colors)| *colors)
+        .find(|theme| theme.name.eq_ignore_ascii_case(name.trim()))
+        .map(|theme| Theme::from(theme.theme))
 }
 
 fn formatted_theme_list() -> String {
     THEMES
         .iter()
-        .map(|(theme_name, _)| format!("  - {theme_name}"))
+        .map(|theme| format!("  - {}", theme.name))
         .collect::<Vec<_>>()
         .join("\n")
 }
 
-fn theme_from_colors(colors: &str) -> Theme {
-    let default_color_parts: Vec<&str> = DEFAULT_COLORS.split(':').collect();
+impl From<StaticTheme> for Theme {
+    fn from(theme: StaticTheme) -> Self {
+        Self {
+            path: theme.path.to_string(),
+            line: theme.line.to_string(),
+            pos: theme.pos.to_string(),
+            matched: theme.matched.to_string(),
+            text: theme.text.to_string(),
+        }
+    }
+}
+
+fn theme_from_custom_colors(colors: &str) -> Theme {
+    let default_color_parts = [
+        DEFAULT_THEME.path,
+        DEFAULT_THEME.line,
+        DEFAULT_THEME.pos,
+        DEFAULT_THEME.matched,
+        DEFAULT_THEME.text,
+    ];
     let mut color_parts: Vec<&str> = colors.split(':').collect();
 
     for i in 0..5 {
@@ -329,8 +539,8 @@ fn read_match_file(
                 result.push_str(&format!("{}\n", file_path.to_string_lossy()));
             } else {
                 result.push_str(&format!(
-                    "{}{}{}\n",
-                    format!("\x1b[{}m", theme.path),
+                    "\x1b[{}m{}{}\n",
+                    theme.path,
                     file_path.to_string_lossy(),
                     RESET
                 ));
@@ -470,13 +680,92 @@ fn terminal_supports_color() -> bool {
     )
 }
 
+#[tokio::main]
+async fn main() -> io::Result<()> {
+    let args = Args::parse();
+
+    if args.list_themes {
+        for theme in THEMES {
+            println!("{}", theme.name);
+        }
+
+        return Ok(());
+    }
+
+    let pattern_text = args.pattern.clone().unwrap();
+
+    let pattern = Regex::new(&pattern_text)
+        .map_err(|err| io::Error::new(io::ErrorKind::InvalidInput, err))?;
+    if pattern.is_match("") {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "pattern must not match the empty string",
+        ));
+    }
+
+    let mut dir_paths = vec![PathBuf::from(".")];
+    dir_paths.extend(collect_dirs(Path::new("."))?);
+
+    let theme = match (args.colors.as_deref(), args.theme.as_deref()) {
+        (Some(colors), _) => theme_from_custom_colors(colors),
+        (None, Some(theme)) => match theme_for_name(theme) {
+            Some(theme) => theme,
+            None => {
+                eprintln!("Unknown theme: {theme}");
+                eprintln!("\nAvailable themes:\n{}", formatted_theme_list());
+                process::exit(2);
+            }
+        },
+        (None, None) => Theme::from(DEFAULT_THEME),
+    };
+
+    let theme = Arc::new(theme);
+
+    let regex = Arc::new(pattern);
+    let stdout_lock = Arc::new(Mutex::new(()));
+
+    let mut set = JoinSet::new();
+    let max_concurrent = std::thread::available_parallelism()?.get();
+    let no_color = args.no_color || !terminal_supports_color();
+
+    for dir_path in dir_paths {
+        let regex = Arc::clone(&regex);
+        let theme = Arc::clone(&theme);
+        let stdout_lock = Arc::clone(&stdout_lock);
+
+        if set.len() >= max_concurrent {
+            let res = set.join_next().await.expect("JoinSet unexpectedly empty");
+            let inner = res.map_err(io::Error::other)?;
+            inner?;
+        }
+        set.spawn(async move {
+            search_dir(
+                dir_path,
+                regex,
+                theme,
+                stdout_lock,
+                args.no_abbrev,
+                no_color,
+            )
+            .await
+        });
+    }
+
+    while let Some(res) = set.join_next().await {
+        let inner = res.map_err(io::Error::other)?;
+        inner?;
+    }
+
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
     fn theme_from_colors_uses_all_custom_parts() {
-        let theme = theme_from_colors("path:line:pos:matched:text");
+        let theme = theme_from_custom_colors("path:line:pos:matched:text");
 
         assert_eq!(theme.path, "path");
         assert_eq!(theme.line, "line");
@@ -487,38 +776,35 @@ mod tests {
 
     #[test]
     fn theme_from_colors_fills_missing_parts_from_matching_defaults() {
-        let theme = theme_from_colors("path:line:pos");
-        let default_parts: Vec<&str> = DEFAULT_COLORS.split(':').collect();
+        let theme = theme_from_custom_colors("path:line:pos");
 
         assert_eq!(theme.path, "path");
         assert_eq!(theme.line, "line");
         assert_eq!(theme.pos, "pos");
-        assert_eq!(theme.matched, default_parts[3]);
-        assert_eq!(theme.text, default_parts[4]);
+        assert_eq!(theme.matched, DEFAULT_THEME.matched);
+        assert_eq!(theme.text, DEFAULT_THEME.text);
     }
 
     #[test]
     fn theme_from_colors_uses_defaults_for_empty_input() {
-        let theme = theme_from_colors("");
-        let default_parts: Vec<&str> = DEFAULT_COLORS.split(':').collect();
+        let theme = theme_from_custom_colors("");
 
-        assert_eq!(theme.path, default_parts[0]);
-        assert_eq!(theme.line, default_parts[1]);
-        assert_eq!(theme.pos, default_parts[2]);
-        assert_eq!(theme.matched, default_parts[3]);
-        assert_eq!(theme.text, default_parts[4]);
+        assert_eq!(theme.path, DEFAULT_THEME.path);
+        assert_eq!(theme.line, DEFAULT_THEME.line);
+        assert_eq!(theme.pos, DEFAULT_THEME.pos);
+        assert_eq!(theme.matched, DEFAULT_THEME.matched);
+        assert_eq!(theme.text, DEFAULT_THEME.text);
     }
 
     #[test]
     fn theme_from_colors_uses_defaults_for_empty_parts() {
-        let theme = theme_from_colors("path::pos");
-        let default_parts: Vec<&str> = DEFAULT_COLORS.split(':').collect();
+        let theme = theme_from_custom_colors("path::pos");
 
         assert_eq!(theme.path, "path");
-        assert_eq!(theme.line, default_parts[1]);
+        assert_eq!(theme.line, DEFAULT_THEME.line);
         assert_eq!(theme.pos, "pos");
-        assert_eq!(theme.matched, default_parts[3]);
-        assert_eq!(theme.text, default_parts[4]);
+        assert_eq!(theme.matched, DEFAULT_THEME.matched);
+        assert_eq!(theme.text, DEFAULT_THEME.text);
     }
 
     #[test]
@@ -590,83 +876,4 @@ mod tests {
             None,
         ));
     }
-}
-
-#[tokio::main]
-async fn main() -> io::Result<()> {
-    let args = Args::parse();
-
-    if args.list_themes {
-        for (theme_name, _) in THEMES {
-            println!("{theme_name}");
-        }
-
-        return Ok(());
-    }
-
-    let pattern_text = args.pattern.clone().unwrap();
-
-    let pattern = Regex::new(&pattern_text)
-        .map_err(|err| io::Error::new(io::ErrorKind::InvalidInput, err))?;
-    if pattern.is_match("") {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidInput,
-            "pattern must not match the empty string",
-        ));
-    }
-
-    let mut dir_paths = vec![PathBuf::from(".")];
-    dir_paths.extend(collect_dirs(Path::new("."))?);
-
-    let colors = match (args.colors.clone(), args.theme.as_deref()) {
-        (Some(colors), _) => colors,
-        (None, Some(theme)) => match theme_colors_for(theme) {
-            Some(colors) => colors.to_string(),
-            None => {
-                eprintln!("Unknown theme: {theme}");
-                eprintln!("\nAvailable themes:\n{}", formatted_theme_list());
-                process::exit(2);
-            }
-        },
-        (None, None) => DEFAULT_COLORS.to_string(),
-    };
-
-    let theme = Arc::new(theme_from_colors(&colors));
-
-    let regex = Arc::new(pattern);
-    let stdout_lock = Arc::new(Mutex::new(()));
-
-    let mut set = JoinSet::new();
-    let max_concurrent = std::thread::available_parallelism()?.get();
-    let no_color = args.no_color || !terminal_supports_color();
-
-    for dir_path in dir_paths {
-        let regex = Arc::clone(&regex);
-        let theme = Arc::clone(&theme);
-        let stdout_lock = Arc::clone(&stdout_lock);
-
-        if set.len() >= max_concurrent {
-            let res = set.join_next().await.expect("JoinSet unexpectedly empty");
-            let inner = res.map_err(io::Error::other)?;
-            inner?;
-        }
-        set.spawn(async move {
-            search_dir(
-                dir_path,
-                regex,
-                theme,
-                stdout_lock,
-                args.no_abbrev,
-                no_color,
-            )
-            .await
-        });
-    }
-
-    while let Some(res) = set.join_next().await {
-        let inner = res.map_err(io::Error::other)?;
-        inner?;
-    }
-
-    Ok(())
 }
