@@ -283,8 +283,20 @@ struct Args {
     no_color: bool,
 
     // Respect .ignore and .gitignore files while walking directories
-    #[arg(long = "respect-ignore")]
+    #[arg(short = 'I', long = "respect-ignore")]
     respect_ignore: bool,
+
+    // Print NUM lines before each matching line
+    #[arg(short = 'B', long = "before")]
+    before: Option<usize>,
+
+    // Print NUM lines after each matching line
+    #[arg(short = 'A', long = "after")]
+    after: Option<usize>,
+
+    // Print NUM lines before and after each matching line
+    #[arg(short = 'C', long = "context")]
+    context: Option<usize>,
 
     // The pattern to match
     #[arg(required_unless_present = "list_themes")]
@@ -491,12 +503,35 @@ fn render_matched_line(
     output
 }
 
+fn render_context_line(line: &str, theme: &Theme, no_abbrev: bool, no_color: bool) -> String {
+    let mut output = String::new();
+
+    if no_abbrev || line.len() <= ABBREV_THRESHOLD {
+        push_themed_text(&mut output, theme, line, no_color);
+        return output;
+    }
+
+    let end = previous_char_boundary(line, ABBREV_THRESHOLD - ELLIPSIS.len());
+    push_themed_text(&mut output, theme, &line[..end], no_color);
+    push_themed_text(&mut output, theme, ELLIPSIS, no_color);
+
+    output
+}
+
+struct LineMatch<'a> {
+    number: usize,
+    text: &'a str,
+    match_ranges: Vec<(usize, usize)>,
+}
+
 fn read_match_file(
     file_path: &Path,
     pattern: &Regex,
     theme: &Arc<Theme>,
     no_abbrev: bool,
     no_color: bool,
+    before: usize,
+    after: usize,
 ) -> io::Result<String> {
     let mut result = String::new();
     let mut file = File::open(file_path)?;
@@ -522,81 +557,144 @@ fn read_match_file(
         Err(_) => return Ok(String::new()),
     };
 
-    let mut show_filename = true;
-    let mut matched_lines: Vec<String> = Vec::new();
-    let mut index_prefix_lines: Vec<(String, usize)> = Vec::new();
+    let lines: Vec<LineMatch<'_>> = contents
+        .lines()
+        .enumerate()
+        .map(|(index, line)| LineMatch {
+            number: index + 1,
+            text: line,
+            match_ranges: pattern
+                .find_iter(line)
+                .map(|matched| (matched.start(), matched.end()))
+                .collect(),
+        })
+        .collect();
 
-    for (line_number, line) in contents.lines().enumerate() {
-        let match_ranges: Vec<(usize, usize)> = pattern
-            .find_iter(line)
-            .map(|matched| (matched.start(), matched.end()))
-            .collect();
-        if match_ranges.is_empty() {
+    let mut ranges = Vec::new();
+
+    for (index, line) in lines.iter().enumerate() {
+        if line.match_ranges.is_empty() {
             continue;
         }
 
-        let mut index_prefix = String::new();
-        let mut index_prefix_len = 0;
-        let mut show_prefix = true;
+        let start = index.saturating_sub(before);
+        let end = index
+            .saturating_add(after)
+            .min(lines.len().saturating_sub(1));
+        ranges.push((start, end));
+    }
 
-        once!(show_filename, {
-            if no_color {
-                result.push_str(&format!("{}\n", file_path.to_string_lossy()));
-            } else {
-                result.push_str(&format!(
-                    "\x1b[{}m{}{}\n",
-                    theme.path,
-                    file_path.to_string_lossy(),
-                    RESET
-                ));
-            }
-        });
+    if ranges.is_empty() {
+        return Ok(result);
+    }
 
-        for &(match_start, _) in &match_ranges {
-            let display_pos = line[..match_start].chars().count() + 1;
+    ranges.sort_unstable();
 
-            once!(show_prefix, {
-                if no_color {
-                    index_prefix.push_str(&format!("{}:", line_number + 1));
-                } else {
-                    index_prefix.push_str(&format!(
-                        "\x1b[{}m{}{}:",
-                        theme.line,
-                        line_number + 1,
-                        RESET
-                    ));
-                }
-                index_prefix_len += (line_number + 1).to_string().len() + 1;
-            });
-            if no_color {
-                index_prefix.push_str(&format!("{}:", display_pos));
-            } else {
-                index_prefix.push_str(&format!("\x1b[{}m{}{}:", theme.pos, display_pos, RESET));
-            }
-            index_prefix_len += display_pos.to_string().len() + 1;
+    let mut merged_ranges: Vec<(usize, usize)> = Vec::new();
+    for (start, end) in ranges {
+        if let Some((_, previous_end)) = merged_ranges.last_mut()
+            && start <= previous_end.saturating_add(1)
+        {
+            *previous_end = (*previous_end).max(end);
+            continue;
         }
-        index_prefix_lines.push((index_prefix, index_prefix_len));
-        matched_lines.push(render_matched_line(
-            line,
-            &match_ranges,
-            theme,
-            no_abbrev,
-            no_color,
+
+        merged_ranges.push((start, end));
+    }
+
+    if no_color {
+        result.push_str(&format!("{}\n", file_path.to_string_lossy()));
+    } else {
+        result.push_str(&format!(
+            "\x1b[{}m{}{}\n",
+            theme.path,
+            file_path.to_string_lossy(),
+            RESET
         ));
     }
 
-    let longest_index_prefix_len = index_prefix_lines.iter().map(|(_, len)| *len).max();
+    let mut rendered_lines: Vec<(String, usize, Option<String>)> = Vec::new();
 
-    let max_index_prefix_len = longest_index_prefix_len.unwrap_or(0);
+    for (group_index, (start, end)) in merged_ranges.iter().copied().enumerate() {
+        if group_index > 0 {
+            rendered_lines.push(("--".to_string(), 2, None));
+        }
 
-    for ((index_prefix, index_prefix_len), matched_line) in
-        index_prefix_lines.iter().zip(matched_lines.iter())
-    {
+        for line in &lines[start..=end] {
+            let mut index_prefix = String::new();
+            let mut index_prefix_len = 0;
+
+            if line.match_ranges.is_empty() {
+                if no_color {
+                    index_prefix.push_str(&format!("{}-", line.number));
+                } else {
+                    index_prefix
+                        .push_str(&format!("\x1b[{}m{}{}-", theme.line, line.number, RESET));
+                }
+                index_prefix_len += line.number.to_string().len() + 1;
+
+                rendered_lines.push((
+                    index_prefix,
+                    index_prefix_len,
+                    Some(render_context_line(line.text, theme, no_abbrev, no_color)),
+                ));
+                continue;
+            }
+
+            let mut show_prefix = true;
+
+            for &(match_start, _) in &line.match_ranges {
+                let display_pos = line.text[..match_start].chars().count() + 1;
+
+                once!(show_prefix, {
+                    if no_color {
+                        index_prefix.push_str(&format!("{}:", line.number));
+                    } else {
+                        index_prefix
+                            .push_str(&format!("\x1b[{}m{}{}:", theme.line, line.number, RESET));
+                    }
+                    index_prefix_len += line.number.to_string().len() + 1;
+                });
+                if no_color {
+                    index_prefix.push_str(&format!("{}:", display_pos));
+                } else {
+                    index_prefix.push_str(&format!("\x1b[{}m{}{}:", theme.pos, display_pos, RESET));
+                }
+                index_prefix_len += display_pos.to_string().len() + 1;
+            }
+
+            rendered_lines.push((
+                index_prefix,
+                index_prefix_len,
+                Some(render_matched_line(
+                    line.text,
+                    &line.match_ranges,
+                    theme,
+                    no_abbrev,
+                    no_color,
+                )),
+            ));
+        }
+    }
+
+    let max_index_prefix_len = rendered_lines
+        .iter()
+        .map(|(_, len, _)| *len)
+        .max()
+        .unwrap_or(0);
+
+    for (index_prefix, index_prefix_len, rendered_line) in rendered_lines {
+        let Some(rendered_line) = rendered_line else {
+            result.push_str(&index_prefix);
+            result.push('\n');
+            continue;
+        };
+
         let padding_len = (max_index_prefix_len + 1) - index_prefix_len;
 
-        result.push_str(index_prefix);
+        result.push_str(&index_prefix);
         result.push_str(&" ".repeat(padding_len));
-        result.push_str(matched_line);
+        result.push_str(&rendered_line);
         result.push('\n');
     }
 
@@ -712,6 +810,9 @@ async fn main() -> io::Result<()> {
     let mut set = JoinSet::new();
     let max_concurrent = std::thread::available_parallelism()?.get();
     let no_color = args.no_color || !terminal_supports_color();
+    let no_abbrev = args.no_abbrev;
+    let before = args.before.or(args.context).unwrap_or(0);
+    let after = args.after.or(args.context).unwrap_or(0);
 
     for entry in file_walker(search_path, args.respect_ignore) {
         let entry = entry.map_err(io::Error::other)?;
@@ -731,7 +832,15 @@ async fn main() -> io::Result<()> {
         }
 
         set.spawn_blocking(move || {
-            read_match_file(&entry_path, &regex, &theme, args.no_abbrev, no_color)
+            read_match_file(
+                &entry_path,
+                &regex,
+                &theme,
+                no_abbrev,
+                no_color,
+                before,
+                after,
+            )
         });
     }
 

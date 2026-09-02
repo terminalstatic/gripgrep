@@ -219,6 +219,160 @@ fn no_abbrev_prints_full_matched_lines() {
 }
 
 #[test]
+fn before_prints_leading_context() {
+    let fixture = Fixture::new("before-context");
+    fixture.write("alpha.txt", "one\ntwo needle here\nthree\n");
+
+    let output = fixture.run(&["--no-color", "--before", "1", "needle"]);
+
+    assert!(output.status.success(), "stderr: {}", stderr(&output));
+    assert_eq!(
+        stdout(&output),
+        "./alpha.txt\n1-   one\n2:5: two needle here\n"
+    );
+}
+
+#[test]
+fn after_prints_trailing_context() {
+    let fixture = Fixture::new("after-context");
+    fixture.write("alpha.txt", "one\ntwo needle here\nthree\n");
+
+    let output = fixture.run(&["--no-color", "--after", "1", "needle"]);
+
+    assert!(output.status.success(), "stderr: {}", stderr(&output));
+    assert_eq!(
+        stdout(&output),
+        "./alpha.txt\n2:5: two needle here\n3-   three\n"
+    );
+}
+
+#[test]
+fn context_prints_before_and_after() {
+    let fixture = Fixture::new("context");
+    fixture.write("alpha.txt", "one\ntwo needle here\nthree\n");
+
+    let output = fixture.run(&["--no-color", "--context", "1", "needle"]);
+
+    assert!(output.status.success(), "stderr: {}", stderr(&output));
+    assert_eq!(
+        stdout(&output),
+        "./alpha.txt\n1-   one\n2:5: two needle here\n3-   three\n"
+    );
+}
+
+#[test]
+fn context_alias_prints_before_and_after() {
+    let fixture = Fixture::new("context-alias");
+    fixture.write("alpha.txt", "one\ntwo needle here\nthree\n");
+
+    let output = fixture.run(&["--no-color", "-C", "1", "needle"]);
+
+    assert!(output.status.success(), "stderr: {}", stderr(&output));
+    assert_eq!(
+        stdout(&output),
+        "./alpha.txt\n1-   one\n2:5: two needle here\n3-   three\n"
+    );
+}
+
+#[test]
+fn before_and_after_override_context_independently() {
+    let fixture = Fixture::new("context-override");
+    fixture.write("alpha.txt", "one\ntwo needle here\nthree\n");
+
+    let output = fixture.run(&["--no-color", "-C", "1", "-A", "0", "needle"]);
+
+    assert!(output.status.success(), "stderr: {}", stderr(&output));
+    assert_eq!(
+        stdout(&output),
+        "./alpha.txt\n1-   one\n2:5: two needle here\n"
+    );
+}
+
+#[test]
+fn overlapping_context_windows_do_not_duplicate_lines() {
+    let fixture = Fixture::new("context-overlap");
+    fixture.write("alpha.txt", "one\nneedle two\nthree\nneedle four\nfive\n");
+
+    let output = fixture.run(&["--no-color", "-C", "1", "needle"]);
+
+    assert!(output.status.success(), "stderr: {}", stderr(&output));
+    assert_eq!(
+        stdout(&output),
+        "./alpha.txt\n1-   one\n2:1: needle two\n3-   three\n4:1: needle four\n5-   five\n"
+    );
+}
+
+#[test]
+fn separated_context_windows_print_separator() {
+    let fixture = Fixture::new("context-separator");
+    fixture.write(
+        "alpha.txt",
+        "one\nneedle two\nthree\nfour\nfive\nneedle six\nseven\n",
+    );
+
+    let output = fixture.run(&["--no-color", "-C", "1", "needle"]);
+
+    assert!(output.status.success(), "stderr: {}", stderr(&output));
+    assert_eq!(
+        stdout(&output),
+        "./alpha.txt\n1-   one\n2:1: needle two\n3-   three\n--\n5-   five\n6:1: needle six\n7-   seven\n"
+    );
+}
+
+#[test]
+fn context_clamps_at_file_boundaries() {
+    let fixture = Fixture::new("context-boundaries");
+    fixture.write("alpha.txt", "needle one\ntwo\nneedle three\n");
+
+    let output = fixture.run(&["--no-color", "-C", "5", "needle"]);
+
+    assert!(output.status.success(), "stderr: {}", stderr(&output));
+    assert_eq!(
+        stdout(&output),
+        "./alpha.txt\n1:1: needle one\n2-   two\n3:1: needle three\n"
+    );
+}
+
+#[test]
+fn empty_context_lines_are_rendered_with_prefixes() {
+    let fixture = Fixture::new("empty-context-line");
+    fixture.write("alpha.txt", "needle\n\nthree\n");
+
+    let output = fixture.run(&["--no-color", "--after", "1", "needle"]);
+
+    assert!(output.status.success(), "stderr: {}", stderr(&output));
+    assert_eq!(stdout(&output), "./alpha.txt\n1:1: needle\n2-   \n");
+}
+
+#[test]
+fn long_non_matching_context_lines_abbreviate_from_start() {
+    let fixture = Fixture::new("long-context");
+    let long_line = format!("{}tail", "x".repeat(300));
+    fixture.write("alpha.txt", format!("{long_line}\nneedle\n"));
+
+    let output = fixture.run(&["--no-color", "--before", "1", "needle"]);
+    let stdout = stdout(&output);
+
+    assert!(output.status.success(), "stderr: {}", stderr(&output));
+    assert!(stdout.contains(&format!("{}...", "x".repeat(237))));
+    assert!(!stdout.contains("tail"));
+}
+
+#[test]
+fn no_abbrev_prints_full_context_lines() {
+    let fixture = Fixture::new("long-context-no-abbrev");
+    let long_line = format!("{}tail", "x".repeat(300));
+    fixture.write("alpha.txt", format!("{long_line}\nneedle\n"));
+
+    let output = fixture.run(&["--no-color", "--no-abbrev", "--before", "1", "needle"]);
+    let stdout = stdout(&output);
+
+    assert!(output.status.success(), "stderr: {}", stderr(&output));
+    assert!(stdout.contains(&long_line));
+    assert!(!stdout.contains("..."));
+}
+
+#[test]
 fn lists_themes_without_pattern() {
     let fixture = Fixture::new("themes-list");
 
