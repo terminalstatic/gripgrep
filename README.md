@@ -1,7 +1,7 @@
 # gripgrep
 
-`gripgrep` is a small, themeable grep-like search tool written in Rust. The CLI
-binary is `grgr`.
+`gripgrep` is a themeable grep-like search tool written in Rust, inspired by ripgrep. The CLI
+binary is `grgr`. It's currently work in progress.
 
 It recursively searches from the current directory, prints matching file paths,
 line numbers, match positions, and highlighted matching text when color output is
